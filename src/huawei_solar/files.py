@@ -5,7 +5,7 @@ import struct
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, ClassVar, NamedTuple
+from typing import Any, ClassVar
 
 from huawei_solar.exceptions import DecodeError
 from huawei_solar.register_definitions.string import bytes_to_string
@@ -435,7 +435,8 @@ class AlarmLevel(_IntEnumWithPrettyString):
 _BCU_ALARM_IDS = range(3000, 4000)
 
 
-class _AlarmReason(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class _AlarmReason:
     reason_id: int
     topn: bool
     location: bool
