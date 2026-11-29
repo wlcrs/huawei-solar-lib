@@ -10,7 +10,31 @@ scale as the app and as `AlarmLevel`: Critical, Major, Minor, Warning. Within th
 level of an alarm do not depend on its reason id, and no id appears in two families.
 """
 
-from huawei_solar.register_values import Alarm
+from dataclasses import dataclass
+from datetime import datetime
+
+from huawei_solar.register_values import HUAWEI_ALARM_CODES, Alarm, _IntEnumWithPrettyString
+
+
+class AlarmLevel(_IntEnumWithPrettyString):
+    """Alarm severity: control word bits 0-1, same scale as the FusionSolar alarm catalogue.
+
+    A lower value is more severe: compare `severity` rather than the enum values to rank alarms. (Releases 3.0.8 to
+    3.2.4 had this enum reversed: PROMPT=0, WARNING=1, MAJOR=2, CRITICAL=3.)
+    """
+
+    CRITICAL = 0
+    MAJOR = 1
+    MINOR = 2
+    WARNING = 3
+
+    @property
+    def severity(self) -> int:
+        """Return a rank that grows with severity: 4 for Critical down to 1 for Warning."""
+        return len(AlarmLevel) - self.value
+
+
+_LEVEL_BY_NAME = {level.name.lower(): level for level in AlarmLevel}
 
 EMMA_ALARM_CODES: dict[int, Alarm] = {
     2112: Alarm("Phase Sequence Abnormal", 2112, "Major"),
@@ -79,7 +103,7 @@ SCHARGER_ALARM_CODES: dict[int, Alarm] = {
     62911: Alarm("Electric Leakage", 62911, "Critical"),
     62912: Alarm("Contactor Fault", 62912, "Major"),
     62998: Alarm("Management System Certificate Expired", 62998, "Major"),
-    62999: Alarm("Management System Will Expire", 62999, "Major"),
+    62999: Alarm("Management System Certificate Will Expire", 62999, "Major"),
     63019: Alarm("Cable Connection Abnormal", 63019, "Critical"),
     63020: Alarm("Charging Connector Removed Abnormally", 63020, "Minor"),
     63286: Alarm("Charging Connector Lock Faulty", 63286, "Major"),
@@ -106,8 +130,8 @@ HUAWEI_FILE_ALARM_CODES: dict[int, Alarm] = {
 }
 """Alarm ids that only appear in the alarm files. Look these up before `HUAWEI_ALARM_CODES`."""
 
-CATALOGUE_LEVEL_OVERRIDES: dict[int, str] = {
-    2015: "Major",  # PV String Loss: "Warning" in HUAWEI_ALARM_CODES, Major for every reason in the catalogue
+CATALOGUE_LEVEL_OVERRIDES: dict[int, AlarmLevel] = {
+    2015: AlarmLevel.MAJOR,  # PV String Loss: "Warning" in HUAWEI_ALARM_CODES, Major for every reason in the catalogue
 }
 """FusionSolar catalogue levels of alarms whose level in `HUAWEI_ALARM_CODES` differs; used by `effective_level`."""
 
@@ -139,3 +163,126 @@ def is_manual_clear_alarm(alarm_id: int, reason_id: int) -> bool:
         return False
     reasons = MANUAL_CLEAR_ALARMS[alarm_id]
     return reasons is None or reason_id in reasons
+
+
+def lookup_alarm(alarm_id: int) -> Alarm | None:
+    """Return the name and level of an alarm id from the alarm files, if known.
+
+    EMMA, SmartGuard and SCharger alarms come from `HUAWEI_FILE_ALARM_CODES`, SUN2000 and SmartLogger alarms from
+    `HUAWEI_ALARM_CODES`.
+    """
+    return HUAWEI_FILE_ALARM_CODES.get(alarm_id) or HUAWEI_ALARM_CODES.get(alarm_id)
+
+
+class _AlarmRecordMixin:
+    """Properties shared by ActiveAlarm and HistoryAlarm."""
+
+    __slots__ = ()
+
+    alarm_id: int
+    control_word: int
+    reason_id: int
+
+    @property
+    def level(self) -> AlarmLevel:
+        """Alarm severity level from the control word (bits 0-1)."""
+        return AlarmLevel(self.control_word & 0b11)
+
+    @property
+    def alarm_info(self) -> Alarm | None:
+        """Look up the name and catalogue level of this alarm."""
+        return lookup_alarm(self.alarm_id)
+
+    @property
+    def name(self) -> str:
+        """Return the alarm name, or "Alarm <id>-<reason>" when the id is not known."""
+        info = self.alarm_info
+        return info.name if info else f"Alarm {self.alarm_id}-{self.reason_id}"
+
+    @property
+    def effective_level(self) -> AlarmLevel:
+        """Return the catalogue level when the alarm is known, otherwise the control word level.
+
+        FusionSolar shows the catalogue level instead of the control word level when it knows the alarm.
+        """
+        if (override := CATALOGUE_LEVEL_OVERRIDES.get(self.alarm_id)) is not None:
+            return override
+        info = self.alarm_info
+        if info is None:
+            return self.level
+        return _LEVEL_BY_NAME.get(info.level.lower(), self.level)
+
+    @property
+    def manual_clear(self) -> bool:
+        """Return True when the alarm stays active until it is cleared manually (per the FusionSolar catalogue)."""
+        return is_manual_clear_alarm(self.alarm_id, self.reason_id)
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveAlarm(_AlarmRecordMixin):
+    """Active Alarm entry.
+
+    Attributes:
+        serial_no: Monotonically increasing unique sequence ID assigned by device firmware.
+        equip_id: Logical address of the reporting device (its Modbus unit behind an EMMA).
+        alarm_id: Huawei alarm identifier code (maps to device alarm catalog, e.g. 2001, 2062).
+        occur_time: Timestamp when the alarm condition was initially triggered.
+        alarm_param: Auxiliary fault parameter (signed; e.g. faulty PV string index, phase, or measured value).
+        control_word: Raw 16-bit control word: severity level (bits 0-1) and the TopN/Location flags.
+        reason_id: Cause / sub-cause code specifying the precise failure mode.
+        topn: The control word marks this as a "TopN" alarm.
+        location: The control word marks this as a "Location" alarm, with a slot and cabinet number.
+        slot: Battery pack slot number (Location alarms and LUNA2000 BCU alarms 3000-3999), otherwise None.
+        cabinet: Cabinet number (Location alarms and LUNA2000 BCU alarms 3000-3999), otherwise None.
+        reason_raw: The two raw bytes of the reason field, as a big-endian number (for debugging).
+
+    """
+
+    serial_no: int
+    equip_id: int
+    alarm_id: int
+    occur_time: datetime
+    alarm_param: int
+    control_word: int
+    reason_id: int
+    topn: bool = False
+    location: bool = False
+    slot: int | None = None
+    cabinet: int | None = None
+    reason_raw: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryAlarm(_AlarmRecordMixin):
+    """Historical Alarm entry.
+
+    Attributes:
+        serial_no: Monotonically increasing unique sequence ID assigned by device firmware.
+        equip_id: Logical address of the reporting device (its Modbus unit behind an EMMA).
+        alarm_id: Huawei alarm identifier code (maps to device alarm catalog, e.g. 2001, 2062).
+        occur_time: Timestamp when the alarm condition was initially triggered.
+        recover_time: Timestamp when the alarm condition cleared or recovered.
+        alarm_param: Auxiliary fault parameter (signed; e.g. faulty PV string index, phase, or measured value).
+        control_word: Raw 16-bit control word: severity level (bits 0-1) and the TopN/Location flags.
+        reason_id: Cause / sub-cause code specifying the precise failure mode.
+        topn: The control word marks this as a "TopN" alarm.
+        location: The control word marks this as a "Location" alarm, with a slot and cabinet number.
+        slot: Battery pack slot number (Location alarms and LUNA2000 BCU alarms 3000-3999), otherwise None.
+        cabinet: Cabinet number (Location alarms and LUNA2000 BCU alarms 3000-3999), otherwise None.
+        reason_raw: The two raw bytes of the reason field, as a big-endian number (for debugging).
+
+    """
+
+    serial_no: int
+    equip_id: int
+    alarm_id: int
+    occur_time: datetime
+    recover_time: datetime
+    alarm_param: int
+    control_word: int
+    reason_id: int
+    topn: bool = False
+    location: bool = False
+    slot: int | None = None
+    cabinet: int | None = None
+    reason_raw: int = 0
