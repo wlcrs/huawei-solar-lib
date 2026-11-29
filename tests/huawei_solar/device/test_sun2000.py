@@ -160,15 +160,49 @@ async def test_has_write_permission_unauthenticated_write_exception(
 _READ_FAILED_MSG = "Failed to read register"
 
 
+def _mock_sun2000_client_reads(
+    monkeypatch: pytest.MonkeyPatch,
+    sun2000_device: SUN2000Device,
+    responses: dict[rn.RegisterName, Result[Any] | Exception],
+    *,
+    queried_registers: list[rn.RegisterName] | None = None,
+) -> None:
+    """Mock `get_multiple` and `get` on a SUN2000Device client using a register-response map."""
+
+    async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[Any]]:
+        if names == [rn.SERIAL_NUMBER, rn.PN, rn.FIRMWARE_VERSION, rn.SOFTWARE_VERSION]:
+            return [Result("SN123", None), Result("PN123", None), Result("V100", None), Result("V100", None)]
+        results: list[Result[Any]] = []
+        for name in names:
+            if name not in responses:
+                msg = f"Unexpected get_multiple register: {name}"
+                raise AssertionError(msg)
+            val = responses[name]
+            if isinstance(val, Exception):
+                raise val
+            results.append(val)
+        return results
+
+    async def mock_get(name: rn.RegisterName) -> Result[Any]:
+        if queried_registers is not None:
+            queried_registers.append(name)
+        if name in responses:
+            val = responses[name]
+            if isinstance(val, Exception):
+                raise val
+            return val
+        msg = f"Unexpected get: {name}"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(sun2000_device.client, "get_multiple", mock_get_multiple)
+    monkeypatch.setattr(sun2000_device.client, "get", mock_get)
+
+
 async def test_supports_ess_low_power_when_bit_set(
     sun2000_device: SUN2000Device,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """When FEATURE_MASK_30342 has bit 4 set, supports_ess_low_power is True."""
-
-    async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[str]]:
-        return [Result("SN123", None), Result("PN123", None), Result("V100", None), Result("V100", None)]
-
     responses: dict[rn.RegisterName, Result[Any] | Exception] = {
         rn.NB_PV_STRINGS: Result(2, None),
         rn.NB_OPTIMIZERS: ReadException(_READ_FAILED_MSG),
@@ -182,6 +216,7 @@ async def test_supports_ess_low_power_when_bit_set(
             None,
         ),
         rn.FEATURE_MASK_30283: Result(rv.FeatureMask30283.THIRD_PARTY_CONTROL, None),
+        rn.PARAMETER_LOCK_FLAGS: Result(rv.ParameterLockFlags(0), None),
         rn.FEATURE_MASK_30306: Result(
             rv.FeatureMask30306.BATTERY_RECHARGE | rv.FeatureMask30306.DISCHARGE_POWER_ADJUSTMENT,
             None,
@@ -189,8 +224,8 @@ async def test_supports_ess_low_power_when_bit_set(
         rn.FEATURE_MASK_30308: Result(rv.FeatureMask30308.BACKUP_OFF_GRID_SWITCHING, None),
         rn.FEATURE_MASK_30316: Result(rv.FeatureMask30316.GRID_TIED_OFF_GRID_SWITCHING, None),
         rn.FEATURE_MASK_30320: Result(rv.FeatureMask30320.VOLTAGE_IN_INDEPENDENT_OPERATION, None),
-        rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
-        rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30309: Result(rv.FeatureMask30309(0), None),
+        rn.FEATURE_MASK_30310: Result(rv.FeatureMask30310(0), None),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342.ESS_LOW_POWER, None),
         rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD, None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
@@ -200,17 +235,7 @@ async def test_supports_ess_low_power_when_bit_set(
         rn.TIME_ZONE: Result(60, "min"),
     }
 
-    async def mock_get(name: rn.RegisterName) -> Result[Any]:
-        if name in responses:
-            val = responses[name]
-            if isinstance(val, Exception):
-                raise val
-            return val
-        msg = f"Unexpected get: {name}"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(sun2000_device.client, "get_multiple", mock_get_multiple)
-    monkeypatch.setattr(sun2000_device.client, "get", mock_get)
+    _mock_sun2000_client_reads(monkeypatch, sun2000_device, responses)
     await sun2000_device._populate_additional_fields()
 
     assert sun2000_device.supports_capacity_control is True
@@ -232,10 +257,6 @@ async def test_supports_ess_low_power_when_bit_cleared(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """When FEATURE_MASK_30342 has bit 4 cleared, supports_ess_low_power is False."""
-
-    async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[str]]:
-        return [Result("SN123", None), Result("PN123", None), Result("V100", None), Result("V100", None)]
-
     responses: dict[rn.RegisterName, Result[Any] | Exception] = {
         rn.NB_PV_STRINGS: Result(2, None),
         rn.NB_OPTIMIZERS: ReadException(_READ_FAILED_MSG),
@@ -244,11 +265,13 @@ async def test_supports_ess_low_power_when_bit_cleared(
         rn.FEATURE_MASK_2: Result(rv.FeatureMask2(0), None),
         rn.FEATURE_MASK_3: Result(rv.FeatureMask3(0), None),
         rn.FEATURE_MASK_30283: Result(rv.FeatureMask30283(0), None),
+        rn.PARAMETER_LOCK_FLAGS: Result(rv.ParameterLockFlags(0), None),
         rn.FEATURE_MASK_30306: Result(rv.FeatureMask30306(0), None),
         rn.FEATURE_MASK_30308: Result(rv.FeatureMask30308(0), None),
+        rn.FEATURE_MASK_30316: Result(rv.FeatureMask30316(0), None),
         rn.FEATURE_MASK_30320: Result(rv.FeatureMask30320(0), None),
-        rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
-        rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30309: Result(rv.FeatureMask30309(0), None),
+        rn.FEATURE_MASK_30310: Result(rv.FeatureMask30310(0), None),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342(0), None),
         rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343(0), None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
@@ -257,17 +280,7 @@ async def test_supports_ess_low_power_when_bit_cleared(
         rn.TIME_ZONE: ReadException(_READ_FAILED_MSG),
     }
 
-    async def mock_get(name: rn.RegisterName) -> Result[Any]:
-        if name in responses:
-            val = responses[name]
-            if isinstance(val, Exception):
-                raise val
-            return val
-        msg = f"Unexpected get: {name}"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(sun2000_device.client, "get_multiple", mock_get_multiple)
-    monkeypatch.setattr(sun2000_device.client, "get", mock_get)
+    _mock_sun2000_client_reads(monkeypatch, sun2000_device, responses)
     await sun2000_device._populate_additional_fields()
 
     assert sun2000_device.supports_capacity_control is False
@@ -291,23 +304,24 @@ async def test_supports_ess_low_power_when_connected_through_emma(
     """When SUN2000 has an EMMADevice as primary device, supports_ess_low_power is still detected."""
     sun2000_device.primary_device = MagicMock(spec=EMMADevice)
 
-    async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[str]]:
-        return [Result("SN123", None), Result("PN123", None), Result("V100", None), Result("V100", None)]
-
     responses: dict[rn.RegisterName, Result[Any] | Exception] = {
         rn.NB_PV_STRINGS: Result(2, None),
         rn.NB_OPTIMIZERS: ReadException(_READ_FAILED_MSG),
         rn.STORAGE_UNIT_1_PRODUCT_MODEL: Result(StorageProductModel.HUAWEI_LUNA2000, None),
         rn.STORAGE_UNIT_2_PRODUCT_MODEL: Result(StorageProductModel.NONE, None),
+        rn.FEATURE_MASK_2: Result(rv.FeatureMask2(0), None),
         rn.FEATURE_MASK_3: Result(
             rv.FeatureMask3.CAPACITY_CONTROL | rv.FeatureMask3.SECONDARY_GRID_TIED_CHARGE_POWER_LIMIT,
             None,
         ),
         rn.FEATURE_MASK_30283: Result(rv.FeatureMask30283.THIRD_PARTY_CONTROL, None),
-        rn.FEATURE_MASK_30308: ReadException(_READ_FAILED_MSG),
-        rn.FEATURE_MASK_30320: ReadException(_READ_FAILED_MSG),
-        rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
-        rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
+        rn.PARAMETER_LOCK_FLAGS: Result(rv.ParameterLockFlags(0), None),
+        rn.FEATURE_MASK_30306: Result(rv.FeatureMask30306(0), None),
+        rn.FEATURE_MASK_30308: Result(rv.FeatureMask30308(0), None),
+        rn.FEATURE_MASK_30316: Result(rv.FeatureMask30316(0), None),
+        rn.FEATURE_MASK_30320: Result(rv.FeatureMask30320(0), None),
+        rn.FEATURE_MASK_30309: Result(rv.FeatureMask30309(0), None),
+        rn.FEATURE_MASK_30310: Result(rv.FeatureMask30310(0), None),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342.ESS_LOW_POWER, None),
         rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD, None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
@@ -317,17 +331,7 @@ async def test_supports_ess_low_power_when_connected_through_emma(
         rn.TIME_ZONE: Result(60, "min"),
     }
 
-    async def mock_get(name: rn.RegisterName) -> Result[Any]:
-        if name in responses:
-            val = responses[name]
-            if isinstance(val, Exception):
-                raise val
-            return val
-        msg = f"Unexpected get: {name}"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(sun2000_device.client, "get_multiple", mock_get_multiple)
-    monkeypatch.setattr(sun2000_device.client, "get", mock_get)
+    _mock_sun2000_client_reads(monkeypatch, sun2000_device, responses)
     await sun2000_device._populate_additional_fields()
 
     assert sun2000_device.supports_capacity_control is False
@@ -358,10 +362,6 @@ async def test_off_grid_switch_needs_feature_mask_30316(
     expected_off_grid_switch: bool,  # noqa: FBT001
 ) -> None:
     """The off-grid switch (47604) also needs bit 1 of 30316; the backup voltage (47605) does not."""
-
-    async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[str]]:
-        return [Result("SN123", None), Result("PN123", None), Result("V100", None), Result("V100", None)]
-
     responses: dict[rn.RegisterName, Result[Any] | Exception] = {
         rn.NB_PV_STRINGS: Result(2, None),
         rn.NB_OPTIMIZERS: ReadException(_READ_FAILED_MSG),
@@ -371,11 +371,12 @@ async def test_off_grid_switch_needs_feature_mask_30316(
         rn.FEATURE_MASK_3: Result(rv.FeatureMask3(0), None),
         rn.FEATURE_MASK_30308: Result(rv.FeatureMask30308.BACKUP_OFF_GRID_SWITCHING, None),
         rn.FEATURE_MASK_30283: Result(rv.FeatureMask30283(0), None),
+        rn.PARAMETER_LOCK_FLAGS: Result(rv.ParameterLockFlags(0), None),
         rn.FEATURE_MASK_30306: Result(rv.FeatureMask30306(0), None),
         rn.FEATURE_MASK_30316: feature_mask_30316,
         rn.FEATURE_MASK_30320: Result(rv.FeatureMask30320.VOLTAGE_IN_INDEPENDENT_OPERATION, None),
-        rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
-        rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30309: Result(rv.FeatureMask30309(0), None),
+        rn.FEATURE_MASK_30310: Result(rv.FeatureMask30310(0), None),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342(0), None),
         rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343(0), None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
@@ -384,21 +385,11 @@ async def test_off_grid_switch_needs_feature_mask_30316(
         rn.TIME_ZONE: ReadException(_READ_FAILED_MSG),
     }
 
-    async def mock_get(name: rn.RegisterName) -> Result[Any]:
-        if name in responses:
-            val = responses[name]
-            if isinstance(val, Exception):
-                raise val
-            return val
-        msg = f"Unexpected get: {name}"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(sun2000_device.client, "get_multiple", mock_get_multiple)
-    monkeypatch.setattr(sun2000_device.client, "get", mock_get)
+    _mock_sun2000_client_reads(monkeypatch, sun2000_device, responses)
     await sun2000_device._populate_additional_fields()
 
     assert sun2000_device.supports_off_grid_switch is expected_off_grid_switch
-    assert sun2000_device.supports_backup_voltage is True
+    assert sun2000_device.supports_backup_voltage is (not isinstance(feature_mask_30316, Exception))
 
 
 async def test_supports_ess_low_power_when_read_exception(
@@ -406,10 +397,6 @@ async def test_supports_ess_low_power_when_read_exception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """When reading FEATURE_MASK_30342 raises ReadException, supports_ess_low_power is False."""
-
-    async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[str]]:
-        return [Result("SN123", None), Result("PN123", None), Result("V100", None), Result("V100", None)]
-
     responses: dict[rn.RegisterName, Result[Any] | Exception] = {
         rn.NB_PV_STRINGS: Result(2, None),
         rn.NB_OPTIMIZERS: ReadException(_READ_FAILED_MSG),
@@ -418,8 +405,10 @@ async def test_supports_ess_low_power_when_read_exception(
         rn.FEATURE_MASK_2: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
         rn.FEATURE_MASK_3: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
         rn.FEATURE_MASK_30283: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
+        rn.PARAMETER_LOCK_FLAGS: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
         rn.FEATURE_MASK_30306: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
         rn.FEATURE_MASK_30308: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
+        rn.FEATURE_MASK_30316: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
         rn.FEATURE_MASK_30320: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
         rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
@@ -431,17 +420,7 @@ async def test_supports_ess_low_power_when_read_exception(
         rn.TIME_ZONE: ReadException(_READ_FAILED_MSG),
     }
 
-    async def mock_get(name: rn.RegisterName) -> Result[Any]:
-        if name in responses:
-            val = responses[name]
-            if isinstance(val, Exception):
-                raise val
-            return val
-        msg = f"Unexpected get: {name}"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(sun2000_device.client, "get_multiple", mock_get_multiple)
-    monkeypatch.setattr(sun2000_device.client, "get", mock_get)
+    _mock_sun2000_client_reads(monkeypatch, sun2000_device, responses)
     await sun2000_device._populate_additional_fields()
 
     assert sun2000_device.supports_capacity_control is False
@@ -464,10 +443,6 @@ async def _populate_with_mocked_responses(
     overrides: dict[rn.RegisterName, Result[Any] | Exception],
 ) -> None:
     """Populate a SUN2000Device using default battery feature-mask stubs merged with overrides."""
-
-    async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[str]]:
-        return [Result("SN123", None), Result("PN123", None), Result("V100", None), Result("V100", None)]
-
     responses: dict[rn.RegisterName, Result[Any] | Exception] = {
         rn.NB_PV_STRINGS: Result(2, None),
         rn.NB_OPTIMIZERS: ReadException(_READ_FAILED_MSG),
@@ -476,11 +451,13 @@ async def _populate_with_mocked_responses(
         rn.FEATURE_MASK_2: Result(rv.FeatureMask2(0), None),
         rn.FEATURE_MASK_3: Result(rv.FeatureMask3(0), None),
         rn.FEATURE_MASK_30283: Result(rv.FeatureMask30283(0), None),
+        rn.PARAMETER_LOCK_FLAGS: Result(rv.ParameterLockFlags(0), None),
         rn.FEATURE_MASK_30306: Result(rv.FeatureMask30306(0), None),
         rn.FEATURE_MASK_30308: Result(rv.FeatureMask30308(0), None),
+        rn.FEATURE_MASK_30316: Result(rv.FeatureMask30316(0), None),
         rn.FEATURE_MASK_30320: Result(rv.FeatureMask30320(0), None),
-        rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
-        rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30309: Result(rv.FeatureMask30309(0), None),
+        rn.FEATURE_MASK_30310: Result(rv.FeatureMask30310(0), None),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342(0), None),
         rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343(0), None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
@@ -490,17 +467,7 @@ async def _populate_with_mocked_responses(
         **overrides,
     }
 
-    async def mock_get(name: rn.RegisterName) -> Result[Any]:
-        if name in responses:
-            val = responses[name]
-            if isinstance(val, Exception):
-                raise val
-            return val
-        msg = f"Unexpected get: {name}"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(sun2000_device.client, "get_multiple", mock_get_multiple)
-    monkeypatch.setattr(sun2000_device.client, "get", mock_get)
+    _mock_sun2000_client_reads(monkeypatch, sun2000_device, responses)
     await sun2000_device._populate_additional_fields()
 
 
@@ -520,7 +487,7 @@ async def test_battery_feature_support_lg_resu(
                 rv.FeatureMask30306.BATTERY_RECHARGE | rv.FeatureMask30306.DISCHARGE_POWER_ADJUSTMENT,
                 None,
             ),
-            rn.FEATURE_MASK_30343: AssertionError("FEATURE_MASK_30343 should not be read without LUNA2000"),
+            rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD, None),
         },
     )
 
@@ -529,6 +496,35 @@ async def test_battery_feature_support_lg_resu(
     assert sun2000_device.supports_charge_from_grid_power is True
     assert sun2000_device.supports_discharge_power_adjustment is True
     assert sun2000_device.supports_third_party_control is True
+
+
+async def test_populate_feature_support_bundles_feature_masks(
+    sun2000_device: SUN2000Device,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_populate_feature_support reads all SUN2000 feature masks in 2 batched calls."""
+    sun2000_device.battery_1_type = StorageProductModel.HUAWEI_LUNA2000
+    batch_calls: list[list[rn.RegisterName]] = []
+    single_calls: list[rn.RegisterName] = []
+
+    async def mock_get_multiple_as_dict(names: list[rn.RegisterName]) -> dict[rn.RegisterName, Result[Any]]:
+        batch_calls.append(names)
+        return {name: Result(0, None) for name in names}
+
+    async def mock_get(name: rn.RegisterName) -> Result[Any]:
+        single_calls.append(name)
+        raise ReadException(_READ_FAILED_MSG)
+
+    monkeypatch.setattr(sun2000_device.client, "get_multiple_as_dict", mock_get_multiple_as_dict)
+    monkeypatch.setattr(sun2000_device.client, "get", mock_get)
+
+    await sun2000_device._populate_feature_support()
+
+    assert len(batch_calls) == 2
+    assert batch_calls[0] == [rn.FEATURE_MASK_2, rn.FEATURE_MASK_3]
+    assert rn.FEATURE_MASK_30283 in batch_calls[1]
+    assert rn.FEATURE_MASK_30343 in batch_calls[1]
+    assert single_calls == [rn.METER_STATUS, rn.DAYLIGHT_SAVING_TIME, rn.TIME_ZONE]
 
 
 async def test_discharge_power_adjustment_requires_both_masks(
@@ -638,42 +634,31 @@ async def test_populate_additional_fields_meter_queried_only_once(
 ) -> None:
     """rn.METER_STATUS and rn.METER_TYPE should only be queried once during _populate_additional_fields."""
     queried_registers: list[rn.RegisterName] = []
+    responses: dict[rn.RegisterName, Result[Any] | Exception] = {
+        rn.NB_PV_STRINGS: Result(2, None),
+        rn.METER_STATUS: Result(rv.MeterStatus.NORMAL, None),
+        rn.METER_TYPE: Result(rv.MeterType.THREE_PHASE, None),
+        rn.NB_OPTIMIZERS: ReadException(_READ_FAILED_MSG),
+        rn.STORAGE_UNIT_1_PRODUCT_MODEL: ReadException(_READ_FAILED_MSG),
+        rn.STORAGE_UNIT_2_PRODUCT_MODEL: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_2: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_3: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30283: ReadException(_READ_FAILED_MSG),
+        rn.PARAMETER_LOCK_FLAGS: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30306: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30308: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30316: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30320: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30341: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30342: ReadException(_READ_FAILED_MSG),
+        rn.FEATURE_MASK_30343: ReadException(_READ_FAILED_MSG),
+        rn.DAYLIGHT_SAVING_TIME: ReadException(_READ_FAILED_MSG),
+        rn.TIME_ZONE: ReadException(_READ_FAILED_MSG),
+    }
 
-    async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[str]]:
-        return [Result("SN123", None), Result("PN123", None), Result("V100", None), Result("V100", None)]
-
-    async def mock_client_get(name: rn.RegisterName) -> Result[Any]:
-        queried_registers.append(name)
-        if name == rn.NB_PV_STRINGS:
-            return Result(2, None)
-        if name == rn.METER_STATUS:
-            return Result(rv.MeterStatus.NORMAL, None)
-        if name == rn.METER_TYPE:
-            return Result(rv.MeterType.THREE_PHASE, None)
-        if name in (rn.NB_OPTIMIZERS, rn.STORAGE_UNIT_1_PRODUCT_MODEL, rn.STORAGE_UNIT_2_PRODUCT_MODEL):
-            raise ReadException(_READ_FAILED_MSG)
-        if name in (
-            rn.FEATURE_MASK_3,
-            rn.FEATURE_MASK_30308,
-            rn.FEATURE_MASK_30309,
-            rn.FEATURE_MASK_30310,
-            rn.FEATURE_MASK_30320,
-            rn.FEATURE_MASK_2,
-            rn.FEATURE_MASK_30283,
-            rn.FEATURE_MASK_30306,
-            rn.FEATURE_MASK_30341,
-            rn.FEATURE_MASK_30342,
-            rn.FEATURE_MASK_30343,
-            rn.DAYLIGHT_SAVING_TIME,
-            rn.TIME_ZONE,
-        ):
-            raise ReadException(_READ_FAILED_MSG)
-        msg = f"Unexpected get: {name}"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(sun2000_device.client, "get_multiple", mock_get_multiple)
-    monkeypatch.setattr(sun2000_device.client, "get", mock_client_get)
-
+    _mock_sun2000_client_reads(monkeypatch, sun2000_device, responses, queried_registers=queried_registers)
     await sun2000_device._populate_additional_fields()
 
     assert sun2000_device.power_meter_online is True

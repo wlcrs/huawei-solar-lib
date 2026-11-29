@@ -435,7 +435,11 @@ async def test_create_sub_device_instance_sun2000_does_not_deadlock(
     async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[str]]:
         return [Result("SUB_SN", None), Result("PN", None), Result("V1", None), Result("V2", None)]
 
+    async def mock_get_multiple_as_dict(names: list[rn.RegisterName]) -> dict[rn.RegisterName, Result[Any]]:
+        raise ReadException(_READ_FAILED_MSG)
+
     sub_client.get_multiple = mock_get_multiple
+    sub_client.get_multiple_as_dict = mock_get_multiple_as_dict
 
     responses: dict[rn.RegisterName, Result[Any] | Exception] = {
         rn.NB_PV_STRINGS: Result(2, None),

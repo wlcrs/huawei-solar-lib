@@ -1,6 +1,7 @@
 """Higher-level access to Huawei Solar inverters."""
 
 import logging
+from collections.abc import Mapping
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -25,6 +26,25 @@ from .base import HuaweiSolarDeviceWithLogin
 _LOGGER = logging.getLogger(__name__)
 
 MAX_NUMBER_OF_PV_STRINGS = 24
+
+_FEATURE_MASK_BATCH_1: list[rn.RegisterName] = [
+    rn.FEATURE_MASK_2,
+    rn.FEATURE_MASK_3,
+]
+
+_FEATURE_MASK_BATCH_2: list[rn.RegisterName] = [
+    rn.FEATURE_MASK_30283,
+    rn.PARAMETER_LOCK_FLAGS,
+    rn.FEATURE_MASK_30306,
+    rn.FEATURE_MASK_30308,
+    rn.FEATURE_MASK_30309,
+    rn.FEATURE_MASK_30310,
+    rn.FEATURE_MASK_30316,
+    rn.FEATURE_MASK_30320,
+    rn.FEATURE_MASK_30341,
+    rn.FEATURE_MASK_30342,
+    rn.FEATURE_MASK_30343,
+]
 
 
 class SUN2000Device(HuaweiSolarDeviceWithLogin):
@@ -134,24 +154,23 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
 
     async def _populate_feature_support(self) -> None:
         """Check feature masks to determine supported hardware and firmware capabilities."""
-        try:
-            feature_mask_3 = (await self.client.get(rn.FEATURE_MASK_3)).value
-            self.supports_active_power_fail_safe = bool(
-                feature_mask_3 & rv.FeatureMask3.COMMUNICATION_FAIL_ACTIVE_POWER_DERATING
-            )
-            self.supports_active_power_limitation_mode = self.supports_active_power_fail_safe
-        except ReadException:
-            _LOGGER.debug("Feature mask 3 not supported by device %d", self.client.unit_id)
-            feature_mask_3 = rv.FeatureMask3(0)
-            self.supports_active_power_fail_safe = False
-            self.supports_active_power_limitation_mode = False
+        masks: dict[rn.RegisterName, int | None] = {}
+        masks.update(await self._read_feature_mask_batch(_FEATURE_MASK_BATCH_1))
+        masks.update(await self._read_feature_mask_batch(_FEATURE_MASK_BATCH_2))
 
-        await self._populate_backup_support()
-        await self._populate_protection_support()
+        raw_fm3 = masks.get(rn.FEATURE_MASK_3)
+        feature_mask_3 = rv.FeatureMask3(raw_fm3) if raw_fm3 is not None else rv.FeatureMask3(0)
+        self.supports_active_power_fail_safe = bool(
+            feature_mask_3 & rv.FeatureMask3.COMMUNICATION_FAIL_ACTIVE_POWER_DERATING
+        )
+        self.supports_active_power_limitation_mode = self.supports_active_power_fail_safe
 
-        await self._populate_parameters_held_by_energy_manager()
+        await self._populate_backup_support(masks)
+        await self._populate_protection_support(masks)
 
-        await self._populate_battery_feature_support(feature_mask_3)
+        await self._populate_parameters_held_by_energy_manager(masks)
+
+        await self._populate_battery_feature_support(feature_mask_3, masks)
 
         with suppress(ReadException):
             self.power_meter_online = (await self.client.get(rn.METER_STATUS)).value == rv.MeterStatus.NORMAL
@@ -168,6 +187,15 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
             self._time_zone = (await self.client.get(rn.TIME_ZONE)).value
         self._update_matched_timezone()
 
+    async def _read_feature_mask_batch(self, names: list[rn.RegisterName]) -> dict[rn.RegisterName, int | None]:
+        """Read a bounded batch of feature masks in one Modbus request."""
+        try:
+            results = await self.client.get_multiple_as_dict(names)
+        except ReadException:
+            _LOGGER.debug("Feature mask batch %s not supported by device %d", ", ".join(names), self.client.unit_id)
+            return {}
+        return {name: result.value if isinstance(result.value, int) else None for name, result in results.items()}
+
     async def _read_feature_mask(self, register_name: rn.RegisterName) -> int | None:
         """Read a feature mask register, returning None if unsupported or invalid."""
         try:
@@ -176,6 +204,16 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
             _LOGGER.debug("Feature mask %s not supported by device %d", register_name, self.client.unit_id)
             return None
         return result.value if isinstance(result.value, int) else None
+
+    async def _get_feature_mask(
+        self,
+        register_name: rn.RegisterName,
+        masks: Mapping[rn.RegisterName, int | None] | None,
+    ) -> int | None:
+        """Return a pre-fetched feature mask when available, otherwise read it individually."""
+        if masks is not None:
+            return masks.get(register_name)
+        return await self._read_feature_mask(register_name)
 
     async def _is_register_readable(self, register_name: rn.RegisterName) -> bool:
         """Probe whether a register can be read and returns a valid value."""
@@ -191,7 +229,11 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
             return False
         return result.value is not None
 
-    async def _populate_battery_feature_support(self, feature_mask_3: rv.FeatureMask3) -> None:
+    async def _populate_battery_feature_support(
+        self,
+        feature_mask_3: rv.FeatureMask3,
+        masks: Mapping[rn.RegisterName, int | None] | None = None,
+    ) -> None:
         """Check battery-related feature masks to determine supported capabilities."""
         if self.battery_type == rv.StorageProductModel.NONE:
             return
@@ -207,8 +249,8 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
                 feature_mask_3 & rv.FeatureMask3.SECONDARY_GRID_TIED_CHARGE_POWER_LIMIT
             )
 
-            feature_mask_2 = await self._read_feature_mask(rn.FEATURE_MASK_2)
-            feature_mask_30306 = await self._read_feature_mask(rn.FEATURE_MASK_30306)
+            feature_mask_2 = await self._get_feature_mask(rn.FEATURE_MASK_2, masks)
+            feature_mask_30306 = await self._get_feature_mask(rn.FEATURE_MASK_30306, masks)
 
             self.supports_charge_from_grid_power = feature_mask_2 is not None and bool(
                 feature_mask_2 & rv.FeatureMask2.BATTERY_CHARGE_DISCHARGE_LIMITS
@@ -224,27 +266,30 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
                 and bool(feature_mask_30306 & rv.FeatureMask30306.BATTERY_RECHARGE)
             )
 
-            feature_mask_30343 = await self._read_feature_mask(rn.FEATURE_MASK_30343) if has_luna2000 else None
+            feature_mask_30343 = await self._get_feature_mask(rn.FEATURE_MASK_30343, masks) if has_luna2000 else None
             self.supports_tou_discharge_to_grid_and_load = feature_mask_30343 is not None and bool(
                 feature_mask_30343 & rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD
             )
 
-        feature_mask_30283 = await self._read_feature_mask(rn.FEATURE_MASK_30283)
+        feature_mask_30283 = await self._get_feature_mask(rn.FEATURE_MASK_30283, masks)
         self.supports_third_party_control = feature_mask_30283 is not None and bool(
             feature_mask_30283 & rv.FeatureMask30283.THIRD_PARTY_CONTROL
         )
 
         # Some setups advertise 30342 bit 4 yet reject 47842 reads (e.g. IllegalDataValueError).
-        feature_mask_30342 = await self._read_feature_mask(rn.FEATURE_MASK_30342)
+        feature_mask_30342 = await self._get_feature_mask(rn.FEATURE_MASK_30342, masks)
         self.supports_ess_low_power = (
             feature_mask_30342 is not None
             and bool(feature_mask_30342 & rv.FeatureMask30342.ESS_LOW_POWER)
             and await self._is_register_readable(rn.STORAGE_ESS_LOW_POWER)
         )
 
-    async def _populate_backup_support(self) -> None:
+    async def _populate_backup_support(
+        self,
+        masks: Mapping[rn.RegisterName, int | None] | None = None,
+    ) -> None:
         """Check the feature masks that gate the off-grid switch and the backup voltage."""
-        feature_mask_30308 = await self._read_feature_mask(rn.FEATURE_MASK_30308)
+        feature_mask_30308 = await self._get_feature_mask(rn.FEATURE_MASK_30308, masks)
         supports_backup_off_grid = feature_mask_30308 is not None and bool(
             feature_mask_30308 & rv.FeatureMask30308.BACKUP_OFF_GRID_SWITCHING
         )
@@ -255,34 +300,42 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
         # The FusionSolar app only offers "Switch to off-grid" (47604) when bit 1 of 30316 is set as well. An inverter
         # behind an EMMA with a SmartGuard has it cleared, and writing 47604 there has no effect: the SmartGuard
         # switches the backup loads.
-        feature_mask_30316 = await self._read_feature_mask(rn.FEATURE_MASK_30316) if supports_backup_off_grid else None
+        feature_mask_30316 = (
+            await self._get_feature_mask(rn.FEATURE_MASK_30316, masks) if supports_backup_off_grid else None
+        )
         self.supports_off_grid_switch = feature_mask_30316 is not None and bool(
             feature_mask_30316 & rv.FeatureMask30316.GRID_TIED_OFF_GRID_SWITCHING
         )
 
-        feature_mask_30320 = await self._read_feature_mask(rn.FEATURE_MASK_30320)
+        feature_mask_30320 = await self._get_feature_mask(rn.FEATURE_MASK_30320, masks)
         self.supports_backup_voltage = (
             supports_backup_off_grid
             and feature_mask_30320 is not None
             and bool(feature_mask_30320 & rv.FeatureMask30320.VOLTAGE_IN_INDEPENDENT_OPERATION)
         )
 
-    async def _populate_parameters_held_by_energy_manager(self) -> None:
+    async def _populate_parameters_held_by_energy_manager(
+        self,
+        masks: Mapping[rn.RegisterName, int | None] | None = None,
+    ) -> None:
         """Read which settings an energy manager holds (30298), only in force while bit 12 of 30341 is set."""
-        feature_mask_30341 = await self._read_feature_mask(rn.FEATURE_MASK_30341)
+        feature_mask_30341 = await self._get_feature_mask(rn.FEATURE_MASK_30341, masks)
         if feature_mask_30341 is None or not feature_mask_30341 & rv.FeatureMask30341.PARAMETER_LOCK:
             return
 
-        parameter_lock_flags = await self._read_feature_mask(rn.PARAMETER_LOCK_FLAGS)
+        parameter_lock_flags = await self._get_feature_mask(rn.PARAMETER_LOCK_FLAGS, masks)
         if parameter_lock_flags is not None:
             self.parameters_held_by_energy_manager = rv.ParameterLockFlags(parameter_lock_flags)
 
-    async def _populate_protection_support(self) -> None:
+    async def _populate_protection_support(
+        self,
+        masks: Mapping[rn.RegisterName, int | None] | None = None,
+    ) -> None:
         """Check the feature masks that gate the AFCI and insulation resistance settings, like the FusionSolar app."""
-        feature_mask_30309 = await self._read_feature_mask(rn.FEATURE_MASK_30309)
+        feature_mask_30309 = await self._get_feature_mask(rn.FEATURE_MASK_30309, masks)
         self.supports_afci = feature_mask_30309 is not None and bool(feature_mask_30309 & rv.FeatureMask30309.AFCI)
 
-        feature_mask_30310 = await self._read_feature_mask(rn.FEATURE_MASK_30310)
+        feature_mask_30310 = await self._get_feature_mask(rn.FEATURE_MASK_30310, masks)
         self.supports_insulation_threshold = feature_mask_30310 is not None and bool(
             feature_mask_30310 & rv.FeatureMask30310.INSULATION_RESISTANCE_THRESHOLD
         )
