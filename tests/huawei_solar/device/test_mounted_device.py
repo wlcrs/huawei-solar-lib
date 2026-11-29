@@ -182,6 +182,7 @@ async def test_sun2000_behind_emma_clock_delegation(
         return perf_payload
 
     monkeypatch.setattr(inverter, "read_file", mock_read_file)
+    monkeypatch.setattr(emma, "read_file", mock_read_file)
 
     assert (await inverter.get(rn.STARTUP_TIME)).value == expected_utc
     (active_alarm,) = await inverter.get_active_alarms()
@@ -286,6 +287,7 @@ async def test_clockless_mounted_devices_inherit_controller_timezone(
 
     active_payload = struct.pack(ActiveAlarmsDataFile.RECORD_STRUCT, 1, 0, 2001, local_epoch, 0, 0, b"\x00\x01")
     monkeypatch.setattr(child, "read_file", AsyncMock(return_value=active_payload))
+    monkeypatch.setattr(controller, "read_file", AsyncMock(return_value=active_payload))
     (alarm,) = await child.get_active_alarms()
     assert alarm.occur_time == true_utc
 
