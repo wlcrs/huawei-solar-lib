@@ -156,25 +156,6 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
             self._time_zone = (await self.client.get(rn.TIME_ZONE)).value
         self._update_matched_timezone()
 
-    async def _read_feature_mask_batch(self, names: list[rn.RegisterName]) -> dict[rn.RegisterName, int | None]:
-        """Read a bounded batch of feature masks in one Modbus request."""
-        try:
-            results = await self.client.get_multiple_as_dict(names)
-        except ReadException:
-            _LOGGER.debug("Feature mask batch %s not supported by device %d", ", ".join(names), self.client.unit_id)
-            return {}
-        return {name: result.value if isinstance(result.value, int) else None for name, result in results.items()}
-
-    def _mask(self, register_name: rn.RegisterName) -> int | None:
-        """Return the cached feature mask value for a register, or None if unavailable."""
-        masks: dict[rn.RegisterName, int | None] = getattr(self, "_feature_masks", {})
-        return masks.get(register_name)
-
-    def _has_mask_bit(self, register_name: rn.RegisterName, flag: int) -> bool:
-        """Return True if the cached feature mask is present and has `flag` set."""
-        mask = self._mask(register_name)
-        return mask is not None and bool(mask & flag)
-
     async def _is_register_readable(self, register_name: rn.RegisterName) -> bool:
         """Probe whether a register can be read and returns a valid value."""
         try:
