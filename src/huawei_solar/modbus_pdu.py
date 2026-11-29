@@ -167,44 +167,14 @@ class StartFileUpload:
 
     file_length: int
     data_frame_length: int
-    customised_data: bytes
-
-    @property
-    def tlvs(self) -> dict[int, bytes]:
-        """Return the TLVs that follow the reserved bytes of the customised data, by tag.
-
-        A truncated last TLV keeps the bytes that are there: FusionSolar reads the progress byte of TLV 0x62
-        whatever its length says.
-        """
-        result: dict[int, bytes] = {}
-        offset = START_UPLOAD_RESERVED_LENGTH
-        data = self.customised_data
-        while offset + 2 <= len(data):
-            tag, length = data[offset], data[offset + 1]
-            offset += 2
-            if offset + length > len(data):
-                _LOGGER.debug("Truncated TLV %#04x in start response: %s", tag, data.hex(" "))
-            result[tag] = data[offset : offset + length]
-            offset += length
-        return result
-
-    @property
-    def prepare_progress(self) -> int | None:
-        """Return how far (in %) the device is in preparing the file, if it reports it (TLV 0x62)."""
-        value = self.tlvs.get(START_UPLOAD_TAG_PREPARE_PROGRESS)
-        return value[0] if value else None
+    prepare_progress: int | None
+    frame_length_override: int | None
+    unknown_tlvs: dict[int, bytes] = field(default_factory=dict)
 
     @property
     def is_preparing(self) -> bool:
         """Return True when the device is still preparing the file: its length is not valid yet."""
-        progress = self.prepare_progress
-        return progress is not None and progress < FILE_PREPARED_PROGRESS
-
-    @property
-    def frame_length_override(self) -> int | None:
-        """Return the data frame length announced in TLV 0x60, if any (big-endian)."""
-        value = self.tlvs.get(START_UPLOAD_TAG_FRAME_LENGTH)
-        return int.from_bytes(value[:4]) if value else None
+        return self.prepare_progress is not None and self.prepare_progress < FILE_PREPARED_PROGRESS
 
 
 @dataclass(frozen=True)
@@ -216,6 +186,31 @@ class StartFileUploadPDU(BaseSubFunctionClientPDU[StartFileUpload]):
 
     file_type: int
     customised_data: bytes = field(default_factory=bytes)
+
+    @staticmethod
+    def _parse_start_upload_customised_data(data: bytes) -> tuple[int | None, int | None, dict[int, bytes]]:
+        """Extract known values and retain unknown TLVs after the four reserved bytes."""
+        prepare_progress = None
+        frame_length_override = None
+        unknown_tlvs = {}
+        offset = START_UPLOAD_RESERVED_LENGTH
+        while offset + 2 <= len(data):
+            tag, length = data[offset], data[offset + 1]
+            offset += 2
+            value = data[offset : offset + length]
+            if offset + length > len(data):
+                _LOGGER.debug("Truncated TLV %#04x in start response: %s", tag, data.hex(" "))
+
+            if tag == START_UPLOAD_TAG_PREPARE_PROGRESS:
+                prepare_progress = value[0] if value else None
+            elif tag == START_UPLOAD_TAG_FRAME_LENGTH:
+                frame_length_override = int.from_bytes(value[:4]) if value else None
+            else:
+                unknown_tlvs[tag] = value
+
+            offset += length
+
+        return prepare_progress, frame_length_override, unknown_tlvs
 
     def encode_request(self) -> bytes:
         """Encode request."""
@@ -256,10 +251,15 @@ class StartFileUploadPDU(BaseSubFunctionClientPDU[StartFileUpload]):
             msg = f"Invalid file type: expected {self.file_type:02x}, received {file_type:02x}"
             raise ValueError(msg)
 
+        prepare_progress, frame_length_override, unknown_tlvs = self._parse_start_upload_customised_data(
+            customised_data,
+        )
         return StartFileUpload(
             file_length=file_length,
             data_frame_length=data_frame_length,
-            customised_data=customised_data,
+            prepare_progress=prepare_progress,
+            frame_length_override=frame_length_override,
+            unknown_tlvs=unknown_tlvs,
         )
 
 

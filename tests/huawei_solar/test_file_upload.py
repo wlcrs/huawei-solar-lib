@@ -6,7 +6,7 @@ from collections.abc import Callable
 import pytest
 from huawei_solar.exceptions import DecodeError, FileNotReadyError, ReadException
 from huawei_solar.modbus_client import AsyncHuaweiSolarClient
-from huawei_solar.modbus_pdu import CompleteUploadPDU, StartFileUpload, StartFileUploadPDU, UploadFileFramePDU
+from huawei_solar.modbus_pdu import CompleteUploadPDU, StartFileUploadPDU, UploadFileFramePDU
 from tmodbus.exceptions import IllegalFunctionError, ServerDeviceBusyError, ServerDeviceFailureError
 from tmodbus.pdu.base import RT, BaseClientPDU
 from tmodbus.transport.async_base import AsyncBaseTransport
@@ -278,28 +278,37 @@ async def test_exception_on_start_is_wrapped() -> None:
 
 
 @pytest.mark.parametrize(
-    ("custom", "check"),
+    ("custom", "prepare_progress", "frame_length_override", "unknown_tlvs", "expected_state"),
     [
-        (b"", lambda r: r.tlvs == {} and r.prepare_progress is None and not r.is_preparing),
-        (b"\x00\x00\x00\x00", lambda r: r.tlvs == {}),
-        (preparing(99), lambda r: r.prepare_progress == 99 and r.is_preparing),
-        (preparing(100), lambda r: r.prepare_progress == 100 and not r.is_preparing),
-        # unknown TLVs are skipped, several TLVs are read
+        (b"", None, None, {}, "prepared"),
+        (b"\x00\x00\x00\x00", None, None, {}, "prepared"),
+        (preparing(99), 99, None, {}, "preparing"),
+        (preparing(100), 100, None, {}, "prepared"),
+        # Unknown TLVs are preserved while known tags are parsed.
         (
             b"\x00\x00\x00\x00" + bytes((0x70, 0x02, 0xAA, 0xBB, 0x62, 0x01, 0x05, 0x60, 0x01, 0x80)),
-            lambda r: (
-                r.tlvs == {0x70: b"\xaa\xbb", 0x62: b"\x05", 0x60: b"\x80"}
-                and r.is_preparing
-                and r.frame_length_override == 0x80
-            ),
+            5,
+            0x80,
+            {0x70: b"\xaa\xbb"},
+            "preparing",
         ),
-        # a truncated TLV keeps the bytes that are there
-        (b"\x00\x00\x00\x00" + bytes((0x62, 0x02, 0x05)), lambda r: r.tlvs == {0x62: b"\x05"} and r.is_preparing),
-        (b"\x00\x00\x00\x00" + bytes((0x62, 0x01)), lambda r: r.tlvs == {0x62: b""} and not r.is_preparing),
+        # The available bytes of a truncated unknown TLV are preserved.
+        (b"\x00\x00\x00\x00" + bytes((0x70, 0x02, 0xAA)), None, None, {0x70: b"\xaa"}, "prepared"),
+        # A truncated TLV still uses the available progress byte.
+        (b"\x00\x00\x00\x00" + bytes((0x62, 0x02, 0x05)), 5, None, {}, "preparing"),
+        (b"\x00\x00\x00\x00" + bytes((0x62, 0x01)), None, None, {}, "prepared"),
     ],
 )
-def test_start_response_tlvs(custom: bytes, check: Callable[[StartFileUpload], bool]) -> None:
+def test_start_response_customised_data(
+    custom: bytes,
+    prepare_progress: int | None,
+    frame_length_override: int | None,
+    unknown_tlvs: dict[int, bytes],
+    expected_state: str,
+) -> None:
     response = StartFileUploadPDU(file_type=FILE_TYPE).decode_response(start_response(0, 0, custom))
 
-    assert response.customised_data == custom
-    assert check(response)
+    assert response.prepare_progress == prepare_progress
+    assert response.frame_length_override == frame_length_override
+    assert response.unknown_tlvs == unknown_tlvs
+    assert response.is_preparing is (expected_state == "preparing")

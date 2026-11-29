@@ -299,13 +299,15 @@ class AsyncHuaweiSolarClient(RegisterAwareModbusClient, AsyncModbusClient):
     async def _start_file_upload(self, file_type: int, customized_data: bytes) -> StartFileUpload:
         """Send the start frame; raise FileNotReadyError when the device is still preparing the file."""
         response = await self.execute(StartFileUploadPDU(file_type=file_type, customised_data=customized_data))
-        if response.customised_data:
+        if response.prepare_progress is not None or response.frame_length_override is not None:
             _LOGGER.debug(
-                "Start response for file %#x: length %d, frame length %d, custom data %s",
+                "Start response for file %#x: length %d, frame length %d, prepare progress %s, "
+                "frame length override %s",
                 file_type,
                 response.file_length,
                 response.data_frame_length,
-                response.customised_data.hex(" "),
+                response.prepare_progress,
+                response.frame_length_override,
             )
         if response.is_preparing:
             msg = f"File {file_type:#x} on server {self.unit_id} is still being prepared ({response.prepare_progress}%)"
