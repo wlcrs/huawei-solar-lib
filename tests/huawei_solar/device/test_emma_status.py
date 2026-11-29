@@ -45,7 +45,7 @@ def _emma_client(
     }
 
     async def get_multiple(names: list[rn.RegisterName]) -> list[Result[Any]]:
-        if names == [rn.SERIAL_NUMBER, rn.SOFTWARE_VERSION]:
+        if names == [rn.SERIAL_NUMBER, rn.EMMA_SOFTWARE_VERSION]:
             return [Result("EMMA_SN", None), Result("SmartHEMS V100R025C00SPC142", None)]
         if names == _ALARM_COUNTS:
             if isinstance(alarm_counts, Exception):

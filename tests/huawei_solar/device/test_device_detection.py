@@ -576,7 +576,17 @@ async def test_create_sub_device_instance_emma_does_not_deadlock(
     monkeypatch.setattr("huawei_solar.device.detect_device_type", mock_detect)
 
     async def mock_get_multiple(names: list[rn.RegisterName]) -> list[Result[str]]:
-        return [Result("EMMA_SN", None), Result("V100R024", None)]
+        if names == [rn.SERIAL_NUMBER, rn.EMMA_SOFTWARE_VERSION]:
+            return [Result("EMMA_SN", None), Result("V100R024", None)]
+        if names == [
+            rn.EMMA_ACTIVE_ALARMS_CRITICAL,
+            rn.EMMA_ACTIVE_ALARMS_MAJOR,
+            rn.EMMA_ACTIVE_ALARMS_MINOR,
+            rn.EMMA_ACTIVE_ALARMS_WARNING,
+        ]:
+            raise ReadException(_READ_FAILED_MSG)
+        msg = f"Unexpected get_multiple: {names}"
+        raise AssertionError(msg)
 
     sub_client.get_multiple = mock_get_multiple
 
