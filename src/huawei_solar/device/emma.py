@@ -21,7 +21,9 @@ class EMMADevice(HuaweiSolarDevice):
     Also called 'SmartHEMS' by Huawei.
     """
 
+    # EMMA is a mount master whose active alarms use the HEMS control-word flag layout (bits 11/10).
     _is_mount_master = True
+    _uses_hems_alarm_layout = True
 
     software_version: str
     battery_type: rv.StorageProductModel = rv.StorageProductModel.NONE

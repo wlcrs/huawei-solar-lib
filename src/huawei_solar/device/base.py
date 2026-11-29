@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+import warnings
 from abc import ABC, abstractmethod
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -47,6 +48,11 @@ HEARTBEAT_INTERVAL = 15
 STOP_WAIT_FOR_UPDATE_TIMEOUT = 30
 
 
+def _retries_kwarg(retries: int | None) -> dict[str, int]:
+    """Pass `retries` to read_file only when given, so overrides with the older signature keep working."""
+    return {} if retries is None else {"retries": retries}
+
+
 WRITE_TEST_REGISTER = rn.TIME_ZONE
 
 
@@ -61,6 +67,9 @@ class HuaweiSolarDevice(ABC):
     # True on plant/site controllers (EMMA, SmartLogger) that manage mounted sub-devices,
     # as opposed to any transport/lock parent (e.g. a cascaded SUN2000 or an SDongle).
     _is_mount_master: ClassVar[bool] = False
+    # When True, active alarm records use the EMMA/HEMS control-word flag layout (TopN/Location bits 11/10
+    # instead of 12/11 used by SmartLogger and standalone inverters).
+    _uses_hems_alarm_layout: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -411,17 +420,55 @@ class HuaweiSolarDevice(ABC):
         assert self.update_lock.locked(), "update_lock must be held when calling _raw_set"
         return await self.client.set(name, value)
 
-    async def get_active_alarms(self, equip_id: int = 0) -> list[ActiveAlarm]:
-        """Read Active Alarms Data File from the device.
+    async def get_active_alarms(
+        self,
+        equip_id: int = 0,
+        *,
+        direct: bool = False,
+        retries: int | None = None,
+    ) -> list[ActiveAlarm]:
+        """Read the active alarms of this device from the active alarms file (0xA1).
 
-        Targets: SUN2000 inverters, SmartLogger, EMMA, and other Huawei Solar devices supporting Modbus file upload.
+        Like FusionSolar, the active alarms of an EMMA or SmartLogger and of the devices mounted behind it are
+        read through the controller's unit with custom data `E0 02 <address> 00`: the device's unit id, or 0xFF
+        for the controller itself. Other devices are read on their own unit with custom data `11 04 00000000`.
+        `direct=True` forces the latter for a controller or mounted device.
+
+        Occurrence times are converted from the device's local wall-clock time to UTC; behind an EMMA or
+        SmartLogger with the controller's offset (which for EMMA is read again first). A file that the device is
+        still preparing is asked for again `retries` times (default: see `read_file`), then FileNotReadyError is
+        raised; it is never reported as "no alarms".
+
+        `equip_id` is deprecated and ignored: the value of the 0x11 query is not a device selector, FusionSolar
+        always sends 0. Call this method on the device whose alarms are wanted instead.
         """
+        if equip_id:
+            warnings.warn(
+                "The equip_id argument of get_active_alarms is ignored: call it on the device to query instead.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
         await self._refresh_clock()
-        file_data = await self.read_file(
-            ActiveAlarmsDataFile.FILE_TYPE,
-            ActiveAlarmsDataFile.query_active_alarms(equip_id),
-        )
-        active_alarms_file = ActiveAlarmsDataFile(file_data)
+        master = None if direct else self._mount_master
+        if master is not None:
+            target = None if master is self else self.client.unit_id
+            # read_file takes the update lock, which is shared with the controller: take it only there.
+            file_data = await master.read_file(
+                ActiveAlarmsDataFile.FILE_TYPE,
+                ActiveAlarmsDataFile.query_mounted_active_alarms(target),
+                **_retries_kwarg(retries),
+            )
+            hems_layout = master._uses_hems_alarm_layout  # noqa: SLF001 (same class hierarchy)
+        else:
+            file_data = await self.read_file(
+                ActiveAlarmsDataFile.FILE_TYPE,
+                ActiveAlarmsDataFile.query_active_alarms(),
+                **_retries_kwarg(retries),
+            )
+            hems_layout = self._uses_hems_alarm_layout
+
+        active_alarms_file = ActiveAlarmsDataFile(file_data, hems_layout=hems_layout)
         return [
             replace(alarm, occur_time=self._transform_datetime(alarm.occur_time)) for alarm in active_alarms_file.alarms
         ]
@@ -430,21 +477,35 @@ class HuaweiSolarDevice(ABC):
         self,
         start_time: datetime | int,
         end_time: datetime | int,
+        *,
+        retries: int | None = None,
     ) -> list[HistoryAlarm]:
         """Read History Alarms Data File from the device.
 
-        The window is given as datetimes, which are converted to the device's local wall-clock epoch, or as ints,
-        which are taken to be device epochs already.
-
         Targets: SUN2000 inverters, SmartLogger, EMMA, and other Huawei Solar devices supporting Modbus file upload.
+
+        The window is given as datetimes, which are converted to the device's local wall-clock epoch, or as ints,
+        which are taken to be device epochs already. Like FusionSolar, an EMMA or SmartLogger and the devices
+        behind it are queried with tag 0x24 (alarms recovered within the window), a directly connected inverter or
+        SDongle with tag 0x20 (alarms that occurred within the window). The file is read on the device's own unit.
+        Unlike FusionSolar, a SmartLogger V5 also gets little-endian times with tag 0x24: the library cannot tell it
+        apart (see `HistoryAlarmsDataFile.query_within_timespan`).
         """
         await self._refresh_clock()
-        start_epoch = self._to_device_epoch(start_time)
-        end_epoch = self._to_device_epoch(end_time)
+        tag = (
+            HistoryAlarmsDataFile.TAG_MOUNTED_RECOVER_TIME
+            if self._mount_master is not None
+            else HistoryAlarmsDataFile.TAG_OCCUR_TIME
+        )
 
         file_data = await self.read_file(
             HistoryAlarmsDataFile.FILE_TYPE,
-            HistoryAlarmsDataFile.query_within_timespan(start_epoch, end_epoch),
+            HistoryAlarmsDataFile.query_within_timespan(
+                self._to_device_epoch(start_time),
+                self._to_device_epoch(end_time),
+                tag=tag,
+            ),
+            **_retries_kwarg(retries),
         )
         history_alarms_file = HistoryAlarmsDataFile(file_data)
         return [
