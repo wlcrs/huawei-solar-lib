@@ -13,9 +13,9 @@ from huawei_solar.exceptions import ReadException
 from huawei_solar.files import (
     ActiveAlarmsDataFile,
     HistoryAlarmsDataFile,
-    InverterPerformanceDataFile,
     PerformanceRequestType,
 )
+from huawei_solar.modbus_pdu import PerformanceDataFrame
 
 from huawei_solar import AsyncHuaweiSolarClient
 from huawei_solar import register_names as rn
@@ -177,12 +177,13 @@ async def test_sun2000_behind_emma_clock_delegation(
     async def mock_read_file(file_type: int, _customized_data: bytes | None = None) -> bytes:
         if file_type == ActiveAlarmsDataFile.FILE_TYPE:
             return active_payload
-        if file_type == HistoryAlarmsDataFile.FILE_TYPE:
-            return history_payload
-        return perf_payload
+        return history_payload
 
     monkeypatch.setattr(inverter, "read_file", mock_read_file)
     monkeypatch.setattr(emma, "read_file", mock_read_file)
+    cast("AsyncMock", inverter.client.get_performance_data_frames).return_value = [
+        PerformanceDataFrame(0, PerformanceRequestType.HOUR_POWER, more=False, segment_count=1, payload=perf_payload)
+    ]
 
     assert (await inverter.get(rn.STARTUP_TIME)).value == expected_utc
     (active_alarm,) = await inverter.get_active_alarms()
@@ -377,14 +378,13 @@ async def test_history_and_performance_windows_use_controller_device_epochs(monk
         HistoryAlarmsDataFile.query_within_timespan(expected_start_epoch, expected_end_epoch),
     )
 
+    get_frames = AsyncMock(return_value=[])
+    monkeypatch.setattr(inverter.client, "get_performance_data_frames", get_frames)
     await inverter.get_performance_data(PerformanceRequestType.HOUR_POWER, start_utc, end_utc)
-    read_file.assert_awaited_with(
-        InverterPerformanceDataFile.FILE_TYPE,
-        InverterPerformanceDataFile.query_within_timespan(
-            PerformanceRequestType.HOUR_POWER,
-            expected_start_epoch,
-            expected_end_epoch,
-        ),
+    get_frames.assert_awaited_once_with(
+        PerformanceRequestType.HOUR_POWER,
+        expected_start_epoch,
+        expected_end_epoch,
     )
 
 
@@ -414,7 +414,9 @@ async def test_emma_offset_follows_dst_before_alarm_and_performance_reads(monkey
     active_payload = struct.pack(ActiveAlarmsDataFile.RECORD_STRUCT, 3, 0, 4006, winter_epoch, 0, 1, b"\x00\x02")
     perf_payload = struct.pack(">IBi", winter_epoch, 4, 250)
     monkeypatch.setattr(emma, "read_file", AsyncMock(return_value=active_payload))
-    monkeypatch.setattr(child, "read_file", AsyncMock(return_value=perf_payload))
+    cast("AsyncMock", child.client.get_performance_data_frames).return_value = [
+        PerformanceDataFrame(0, PerformanceRequestType.HOUR_POWER, more=False, segment_count=1, payload=perf_payload)
+    ]
 
     (alarm,) = await emma.get_active_alarms()
     assert emma._utc_offset == timedelta(hours=2)

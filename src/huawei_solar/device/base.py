@@ -25,18 +25,22 @@ from huawei_solar.files import (
     InverterPerformanceDataFile,
     PerformanceDataPoint,
     PerformanceRequestType,
+    validate_performance_data_cycle,
 )
 from huawei_solar.modbus_client import (
     FILE_BUSY_EXCEPTION_CODES,
     FILE_BUSY_RETRY_INTERVAL,
     FILE_PREPARE_RETRY_INTERVAL,
     FILE_READ_RETRIES,
+    MAX_U32,
+    validate_performance_data_request,
 )
 from huawei_solar.modbus_pdu import PermissionDeniedError
 from huawei_solar.registers import REGISTERS
 
 if TYPE_CHECKING:
     from huawei_solar.modbus_client import AsyncHuaweiSolarClient
+    from huawei_solar.modbus_pdu import PerformanceDataFrame
     from huawei_solar.register_definitions import Result
 
 _LOGGER = logging.getLogger(__name__)
@@ -524,24 +528,47 @@ class HuaweiSolarDevice(ABC):
         end_time: datetime | int,
         cycle: int | None = None,
     ) -> list[PerformanceDataPoint]:
-        """Read Historical Performance / Energy Data from the device.
+        """Read historical performance / energy data from the device.
 
-        The window is given as datetimes, which are converted to the device's local wall-clock epoch, or as ints,
-        which are taken to be device epochs already.
+        Uses Huawei's Modbus function 0x41 sub-function 0x36, paged by frame index, like the FusionSolar app.
+        `start_time` and `end_time` are given as datetimes (converted to the device-local wall-clock epoch via the
+        authoritative clock, i.e., the managing controller's clock when mounted) or as ints (passed through as
+        device epochs already). Returned times are converted to UTC.
+        `cycle` overrides the interval in seconds between the points of a segment for the fixed-interval request
+        types (`None` or `0` uses the default); monthly and yearly points follow the calendar.
+
+        Many inverters reject non-yearly queries with `ReadException` (Modbus exception `0x03` /
+        `IllegalDataValueError`) unless `start_time` aligns to device-local `00:00:00` and the window stays
+        within one granularity period (1 day for hourly / 5-minute types, 1 month for `DAY_POWER`, 1 year for
+        `MONTH_POWER`), and also return `0x03` for unsupported request types.
 
         Targets: SUN2000 inverters, SmartLogger, EMMA (covering inverter yield,
         battery storage, and power meter telemetry).
         """
+        validate_performance_data_cycle(cycle)
+        validate_performance_data_request(
+            request_type,
+            start_time if isinstance(start_time, int) else 0,
+            end_time if isinstance(end_time, int) else MAX_U32,
+        )
         await self._refresh_clock()
         start_epoch = self._to_device_epoch(start_time)
         end_epoch = self._to_device_epoch(end_time)
 
-        file_data = await self.read_file(
-            InverterPerformanceDataFile.FILE_TYPE,
-            InverterPerformanceDataFile.query_within_timespan(request_type, start_epoch, end_epoch),
-        )
-        performance_file = InverterPerformanceDataFile(file_data, request_type=request_type, cycle=cycle)
-        return [replace(point, time=self._transform_datetime(point.time)) for point in performance_file.data_points]
+        validate_performance_data_request(request_type, start_epoch, end_epoch)  # before any login
+        frames = await self._read_performance_frames(request_type, start_epoch, end_epoch)
+        performance_data = InverterPerformanceDataFile(frames, request_type=request_type, cycle=cycle)
+        return [replace(point, time=self._transform_datetime(point.time)) for point in performance_data.data_points]
+
+    async def _read_performance_frames(
+        self,
+        request_type: PerformanceRequestType | int,
+        start_epoch: int,
+        end_epoch: int,
+    ) -> "list[PerformanceDataFrame]":
+        """Read all pages of a performance data request, holding the update lock once for all of them."""
+        async with self.update_lock:
+            return await self.client.get_performance_data_frames(request_type, start_epoch, end_epoch)
 
 
 class HuaweiSolarDeviceWithLogin(HuaweiSolarDevice, ABC):
@@ -678,6 +705,27 @@ class HuaweiSolarDeviceWithLogin(HuaweiSolarDevice, ABC):
 
                 # we have no login-credentials available, pass on permission error
                 raise
+
+    async def _read_performance_frames(
+        self,
+        request_type: PerformanceRequestType | int,
+        start_epoch: int,
+        end_epoch: int,
+    ) -> "list[PerformanceDataFrame]":
+        """Read all pages of a performance data request, logging in again if the device asks for it."""
+        async with self.update_lock:
+            if not await self.ensure_logged_in():
+                _LOGGER.warning("Could not login, reading performance data will probably fail")
+
+            try:
+                return await self.client.get_performance_data_frames(request_type, start_epoch, end_epoch)
+            except PermissionDeniedError:
+                if not self.__username:
+                    raise
+                if not await self.ensure_logged_in(force=True):
+                    _LOGGER.exception("Could not login to read performance data")
+                    raise
+                return await self.client.get_performance_data_frames(request_type, start_epoch, end_epoch)
 
     ############################
     # Everything write-related #
