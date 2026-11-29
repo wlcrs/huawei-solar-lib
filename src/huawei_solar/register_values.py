@@ -2240,6 +2240,7 @@ class FeatureMask30310(IntFlag):
     INSULATION_RESISTANCE_THRESHOLD = 1 << 0
     """Insulation resistance protection threshold (42097)."""
 
+
 class EmmaClockSource(_IntEnumWithPrettyString):
     """Where the EMMA takes its time from (register 40489)."""
 
