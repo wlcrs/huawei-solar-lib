@@ -86,3 +86,10 @@ def test_feature_mask_30306_register() -> None:
     assert register.decode((1 << 10,)).value == rv.FeatureMask30306.BATTERY_SAFETY_SELF_CHECK
     assert register.decode((1 << 15,)).value == rv.FeatureMask30306.DISCHARGE_POWER_ADJUSTMENT
     assert register.decode((0xFFFF,)).value is None
+
+
+def test_feature_mask_30343_register() -> None:
+    """Verify FEATURE_MASK_30343 (30343) decoding."""
+    register = REGISTERS[rn.FEATURE_MASK_30343]
+    assert register.decode((1 << 5,)).value == rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD
+    assert register.decode((0xFFFF,)).value is None

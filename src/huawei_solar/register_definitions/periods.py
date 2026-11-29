@@ -30,9 +30,10 @@ class ChargeFlag(IntEnum):
     DISCHARGE_TO_GRID_AND_LOAD = 2
     """Discharge to the grid and load.
 
-    The app offers this mode only on supported inverters (30343 bit 5) and
-    SDongles (30308 bit 6), and never for EMMA register 40004. The device must
-    support the mode. The library does not check the feature mask.
+    The app offers this mode only on supported inverters
+    (FEATURE_MASK_30343 / SUN2000Device.supports_tou_discharge_to_grid_and_load)
+    and SDongles (30308 bit 6), and never for EMMA register 40004. The device
+    must support the mode. Encode does not check the feature mask.
     """
 
 
@@ -172,8 +173,9 @@ class HUAWEI_LUNA2000_TimeOfUseRegisters(RegisterDefinition[list[HUAWEI_LUNA2000
         """Create a time-of-use register definition.
 
         Set allow_discharge_to_grid to permit encoding the discharge-to-grid-and-load
-        flag. The inverter must support it (30343 bit 5). The library does not check
-        the feature mask.
+        flag. The inverter must support it (see FEATURE_MASK_30343 and
+        SUN2000Device.supports_tou_discharge_to_grid_and_load). Encode does not
+        check the feature mask.
         """
         super().__init__(register, writeable=writeable, readable=readable, target_device=target_device)
         self._allow_discharge_to_grid = allow_discharge_to_grid
