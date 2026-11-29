@@ -21,8 +21,6 @@ from huawei_solar.register_definitions import Result, TimestampRegister
 from huawei_solar.registers import METER_REGISTERS, REGISTERS
 
 from .base import HuaweiSolarDeviceWithLogin
-from .emma import EMMADevice
-from .smartlogger import SmartLoggerDevice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -188,7 +186,7 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
             self.battery_2_type,
         )
 
-        if self.primary_device is None or not isinstance(self.primary_device, (EMMADevice, SmartLoggerDevice)):
+        if self._parent_controller is None:
             self.supports_capacity_control = bool(feature_mask_3 & rv.FeatureMask3.CAPACITY_CONTROL)
             self.supports_dongle_charge_power_limit = bool(
                 feature_mask_3 & rv.FeatureMask3.SECONDARY_GRID_TIED_CHARGE_POWER_LIMIT
@@ -319,9 +317,12 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
                 self._dst = new_values[rn.DAYLIGHT_SAVING_TIME].value
             self._update_matched_timezone()
 
-    def _transform_datetime(self, value: datetime) -> datetime:
+    def _has_utc_reference(self) -> bool:
+        return self._use_host_timezone or self._time_zone is not None
+
+    def _transform_own_datetime(self, value: datetime) -> datetime:
         if self._use_host_timezone:
-            return super()._transform_datetime(value)
+            return super()._transform_own_datetime(value)
         if self._time_zone:
             value -= timedelta(minutes=self._time_zone)
         # if DST is in effect, we need to shift another hour.
@@ -365,12 +366,11 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
         return result
 
     async def _get_system_time(self) -> int | None:
-        """Get the system time from the inverter."""
-        if self.primary_device and isinstance(self.primary_device, EMMADevice):
-            # Inverters don't return their own system time when connected via EMMA.
-            # Instead, we need to read the local time from the EMMA device.
-            emma_local_time = (await self.primary_device.client.get(rn.EMMA_LOCAL_TIME)).value
-            return int(emma_local_time.timestamp()) if emma_local_time is not None else None
+        """Get the device-local wall-clock epoch for file queries."""
+        if (controller := self._parent_controller) is not None:
+            controller_epoch = await controller._get_local_epoch()  # noqa: SLF001 (same class hierarchy)
+            if controller_epoch is not None:
+                return controller_epoch
 
         return (await self.get(rn.SYSTEM_TIME_RAW)).value  # type: ignore[no-any-return]
 

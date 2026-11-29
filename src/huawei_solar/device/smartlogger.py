@@ -14,6 +14,8 @@ from .base import HuaweiSolarDevice
 class SmartLoggerDevice(HuaweiSolarDevice):
     """A SmartLogger device."""
 
+    _is_mount_master = True
+
     software_version: str | None = None
     _time_zone: int | None = None
     _dst_state: int | None = None
@@ -60,9 +62,12 @@ class SmartLoggerDevice(HuaweiSolarDevice):
                 self._dst_offset = new_values[rn.SMARTLOGGER_DST_OFFSET].value
             self._update_matched_timezone()
 
-    def _transform_datetime(self, value: datetime) -> datetime:
+    def _has_utc_reference(self) -> bool:
+        return self._use_host_timezone or self._time_zone is not None
+
+    def _transform_own_datetime(self, value: datetime) -> datetime:
         if self._use_host_timezone:
-            return super()._transform_datetime(value)
+            return super()._transform_own_datetime(value)
         if self._time_zone:
             value -= timedelta(seconds=self._time_zone)
         if self._dst_state and self._dst_offset:

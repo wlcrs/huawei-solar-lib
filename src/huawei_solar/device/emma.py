@@ -7,7 +7,7 @@ from typing import Any
 
 from huawei_solar import register_names as rn
 from huawei_solar import register_values as rv
-from huawei_solar.exceptions import ReadException
+from huawei_solar.exceptions import HuaweiSolarException, ReadException
 from huawei_solar.register_definitions import Result
 
 from .base import HuaweiSolarDevice
@@ -20,6 +20,8 @@ class EMMADevice(HuaweiSolarDevice):
 
     Also called 'SmartHEMS' by Huawei.
     """
+
+    _is_mount_master = True
 
     software_version: str
     battery_type: rv.StorageProductModel = rv.StorageProductModel.NONE
@@ -62,10 +64,7 @@ class EMMADevice(HuaweiSolarDevice):
         with suppress(ReadException):
             local_time_result = await self.client.get(rn.EMMA_LOCAL_TIME)
             system_time_result = await self.client.get(rn.EMMA_SYSTEM_TIME)
-            if local_time_result.value is not None and system_time_result.value is not None:
-                diff_minutes = round((local_time_result.value - system_time_result.value).total_seconds() / 60)
-                self._utc_offset = timedelta(minutes=diff_minutes)
-                self._adopt_matching_host_timezone(self._utc_offset)
+            self._update_utc_offset(local_time_result.value, system_time_result.value)
 
         await self._populate_feature_support()
         await self._populate_app_feature_support()
@@ -180,9 +179,36 @@ class EMMADevice(HuaweiSolarDevice):
         self.supports_time_settings = bool(feature_mask_30122 & rv.EmmaFeatureMask30122.NTP_CLOCK_SOURCE)
         self.supports_estimated_backup_time = bool(feature_mask_30122 & rv.EmmaFeatureMask30122.OFF_GRID_BACKUP_TIME)
 
-    def _transform_datetime(self, value: datetime) -> datetime:
+    def _update_utc_offset(self, local_time: object, system_time: object) -> None:
+        """Update the derived UTC offset from raw EMMA local and system times."""
+        if isinstance(local_time, datetime) and isinstance(system_time, datetime):
+            diff_minutes = round((local_time - system_time).total_seconds() / 60)
+            self._utc_offset = timedelta(minutes=diff_minutes)
+            self._adopt_matching_host_timezone(self._utc_offset)
+
+    def _has_utc_reference(self) -> bool:
+        return self._use_host_timezone or self._utc_offset is not None
+
+    async def _refresh_utc_offset(self) -> None:
+        """Derive the UTC offset again from 31003 - 40470, so that a DST change since start-up is followed.
+
+        Called before alarm or performance data files are read, with the update lock held. If the registers cannot be
+        read, the offset found at start-up is kept.
+        """
+        with suppress(HuaweiSolarException, TimeoutError):
+            local_time = (await self.client.get(rn.EMMA_LOCAL_TIME)).value
+            system_time = (await self.client.get(rn.EMMA_SYSTEM_TIME)).value
+            self._update_utc_offset(local_time, system_time)
+
+    async def _get_local_epoch(self) -> int | None:
+        """Return the EMMA's current local wall-clock epoch for mounted devices."""
+        async with self.update_lock:
+            emma_local_time = (await self.client.get(rn.EMMA_LOCAL_TIME)).value
+        return int(emma_local_time.timestamp()) if isinstance(emma_local_time, datetime) else None
+
+    def _transform_own_datetime(self, value: datetime) -> datetime:
         if self._use_host_timezone:
-            return super()._transform_datetime(value)
+            return super()._transform_own_datetime(value)
         if self._utc_offset:
             value -= self._utc_offset
 
