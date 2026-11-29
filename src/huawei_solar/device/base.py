@@ -6,7 +6,7 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from huawei_solar import register_names as rn
 from huawei_solar.alarms import ActiveAlarm, HistoryAlarm
@@ -58,6 +58,9 @@ class HuaweiSolarDevice(ABC):
     update_lock: asyncio.Lock
     primary_device: "HuaweiSolarDevice | None" = None
     _use_host_timezone: bool = False
+    # True on plant/site controllers (EMMA, SmartLogger) that manage mounted sub-devices,
+    # as opposed to any transport/lock parent (e.g. a cascaded SUN2000 or an SDongle).
+    _is_mount_master: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -124,6 +127,37 @@ class HuaweiSolarDevice(ABC):
         """
         return register_names
 
+    @property
+    def _parent_controller(self) -> "HuaweiSolarDevice | None":
+        """Return the managing plant controller (EMMA or SmartLogger) above this device, if any."""
+        seen: set[int] = {id(self)}
+        ancestor = self.primary_device
+        while ancestor is not None and id(ancestor) not in seen:
+            if ancestor._is_mount_master:  # noqa: SLF001 (same class hierarchy)
+                return ancestor
+            seen.add(id(ancestor))
+            ancestor = ancestor.primary_device
+        return None
+
+    @property
+    def _mount_master(self) -> "HuaweiSolarDevice | None":
+        """Return the plant controller governing this device's site domain (itself or an ancestor), if any."""
+        if self._is_mount_master:
+            return self
+        return self._parent_controller
+
+    def _has_utc_reference(self) -> bool:
+        """Return True when this device knows how its local wall-clock time relates to UTC."""
+        return self._use_host_timezone
+
+    @property
+    def _clock_device(self) -> "HuaweiSolarDevice":
+        """Return the device providing the authoritative clock conversion for this device."""
+        controller = self._parent_controller
+        if controller is not None and controller._has_utc_reference():  # noqa: SLF001 (same class hierarchy)
+            return controller
+        return self
+
     def _adopt_matching_host_timezone(
         self,
         device_offset: timedelta,
@@ -142,11 +176,48 @@ class HuaweiSolarDevice(ABC):
 
         self._use_host_timezone = True
 
-    def _transform_datetime(self, value: datetime) -> datetime:
-        """Optionally transform a decoded UTC datetime before returning it."""
+    def _transform_own_datetime(self, value: datetime) -> datetime:
+        """Convert a device-local wall-clock datetime (encoded as UTC) using this device's own clock."""
         if self._use_host_timezone:
             return value.replace(tzinfo=None).astimezone(tz=UTC)
         return value
+
+    def _transform_datetime(self, value: datetime) -> datetime:
+        """Convert a device-local wall-clock datetime (encoded as UTC) using the authoritative clock."""
+        return self._clock_device._transform_own_datetime(value)  # noqa: SLF001 (same class hierarchy)
+
+    def _to_own_device_epoch(self, value: datetime) -> int:
+        """Convert an aware datetime to this device's local wall-clock epoch."""
+        if self._use_host_timezone:
+            return int(value.astimezone().replace(tzinfo=UTC).timestamp())
+        # Every other transform subtracts a fixed offset (time zone, DST, or controller UTC offset): add it back.
+        offset = value - self._transform_own_datetime(value)
+        return int((value + offset).timestamp())
+
+    def _to_device_epoch(self, value: datetime | int) -> int:
+        """Convert a point in time to the authoritative device-local wall-clock epoch used in file queries.
+
+        This is the inverse of `_transform_datetime`. An int is taken to be a device epoch already and returned
+        unchanged. A naive datetime is taken to be in the host's local time, like `datetime.timestamp()` does.
+        """
+        if isinstance(value, int):
+            return value
+        if value.tzinfo is None:
+            value = value.astimezone()
+        return self._clock_device._to_own_device_epoch(value)  # noqa: SLF001 (same class hierarchy)
+
+    async def _refresh_utc_offset(self) -> None:  # noqa: B027
+        """Re-read the device's UTC offset, if it has one; called with the update lock held."""
+
+    async def _refresh_clock(self) -> None:
+        """Refresh the authoritative device's UTC offset before reading or encoding file timestamps."""
+        target = self._parent_controller or self
+        async with self.update_lock:
+            await target._refresh_utc_offset()  # noqa: SLF001 (same class hierarchy)
+
+    async def _get_local_epoch(self) -> int | None:
+        """Return this controller's current local wall-clock epoch for mounted devices, or None."""
+        return None
 
     def _transform_register_values(
         self,
@@ -345,6 +416,7 @@ class HuaweiSolarDevice(ABC):
 
         Targets: SUN2000 inverters, SmartLogger, EMMA, and other Huawei Solar devices supporting Modbus file upload.
         """
+        await self._refresh_clock()
         file_data = await self.read_file(
             ActiveAlarmsDataFile.FILE_TYPE,
             ActiveAlarmsDataFile.query_active_alarms(equip_id),
@@ -361,10 +433,14 @@ class HuaweiSolarDevice(ABC):
     ) -> list[HistoryAlarm]:
         """Read History Alarms Data File from the device.
 
+        The window is given as datetimes, which are converted to the device's local wall-clock epoch, or as ints,
+        which are taken to be device epochs already.
+
         Targets: SUN2000 inverters, SmartLogger, EMMA, and other Huawei Solar devices supporting Modbus file upload.
         """
-        start_epoch = int(start_time.timestamp()) if isinstance(start_time, datetime) else start_time
-        end_epoch = int(end_time.timestamp()) if isinstance(end_time, datetime) else end_time
+        await self._refresh_clock()
+        start_epoch = self._to_device_epoch(start_time)
+        end_epoch = self._to_device_epoch(end_time)
 
         file_data = await self.read_file(
             HistoryAlarmsDataFile.FILE_TYPE,
@@ -389,11 +465,15 @@ class HuaweiSolarDevice(ABC):
     ) -> list[PerformanceDataPoint]:
         """Read Historical Performance / Energy Data from the device.
 
+        The window is given as datetimes, which are converted to the device's local wall-clock epoch, or as ints,
+        which are taken to be device epochs already.
+
         Targets: SUN2000 inverters, SmartLogger, EMMA (covering inverter yield,
         battery storage, and power meter telemetry).
         """
-        start_epoch = int(start_time.timestamp()) if isinstance(start_time, datetime) else start_time
-        end_epoch = int(end_time.timestamp()) if isinstance(end_time, datetime) else end_time
+        await self._refresh_clock()
+        start_epoch = self._to_device_epoch(start_time)
+        end_epoch = self._to_device_epoch(end_time)
 
         file_data = await self.read_file(
             InverterPerformanceDataFile.FILE_TYPE,
