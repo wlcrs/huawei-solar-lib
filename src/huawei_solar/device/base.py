@@ -25,12 +25,14 @@ from huawei_solar.files import (
     InverterPerformanceDataFile,
     PerformanceDataPoint,
     PerformanceRequestType,
+    validate_performance_data_cycle,
 )
 from huawei_solar.modbus_client import (
     FILE_BUSY_EXCEPTION_CODES,
     FILE_BUSY_RETRY_INTERVAL,
     FILE_PREPARE_RETRY_INTERVAL,
     FILE_READ_RETRIES,
+    MAX_U32,
     validate_performance_data_request,
 )
 from huawei_solar.modbus_pdu import PermissionDeniedError
@@ -533,11 +535,22 @@ class HuaweiSolarDevice(ABC):
         authoritative clock, i.e., the managing controller's clock when mounted) or as ints (passed through as
         device epochs already). Returned times are converted to UTC.
         `cycle` overrides the interval in seconds between the points of a segment for the fixed-interval request
-        types; monthly and yearly points follow the calendar.
+        types (`None` or `0` uses the default); monthly and yearly points follow the calendar.
+
+        Many inverters reject non-yearly queries with `ReadException` (Modbus exception `0x03` /
+        `IllegalDataValueError`) unless `start_time` aligns to device-local `00:00:00` and the window stays
+        within one granularity period (1 day for hourly / 5-minute types, 1 month for `DAY_POWER`, 1 year for
+        `MONTH_POWER`), and also return `0x03` for unsupported request types.
 
         Targets: SUN2000 inverters, SmartLogger, EMMA (covering inverter yield,
         battery storage, and power meter telemetry).
         """
+        validate_performance_data_cycle(cycle)
+        validate_performance_data_request(
+            request_type,
+            start_time if isinstance(start_time, int) else 0,
+            end_time if isinstance(end_time, int) else MAX_U32,
+        )
         await self._refresh_clock()
         start_epoch = self._to_device_epoch(start_time)
         end_epoch = self._to_device_epoch(end_time)

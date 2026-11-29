@@ -882,7 +882,35 @@ async def test_performance_data_rejects_out_of_range_window_before_login(
 
     with pytest.raises(ValueError, match="unsigned 32-bit"):
         await sun2000_device.get_performance_data(PerformanceRequestType.HOUR_POWER, -1, 1)
+    with pytest.raises(ValueError, match="start_time"):
+        await sun2000_device.get_performance_data(PerformanceRequestType.HOUR_POWER, 10, 5)
+    with pytest.raises(ValueError, match="start_time"):
+        await sun2000_device.get_performance_data(
+            PerformanceRequestType.HOUR_POWER,
+            datetime(2026, 8, 21, 12, tzinfo=UTC),
+            datetime(2026, 8, 21, 10, tzinfo=UTC),
+        )
+    with pytest.raises(ValueError, match="cycle"):
+        await sun2000_device.get_performance_data(PerformanceRequestType.HOUR_POWER, 0, 1, cycle=-1)
     login.assert_not_called()
+
+
+async def test_performance_data_rejects_static_invalid_args_before_emma_clock_refresh() -> None:
+    emma_client = AsyncMock()
+    emma = EMMADevice(client=emma_client, model_name="SmartHEMS")
+    child_client = AsyncMock()
+    child_client.unit_id = 3
+    child = SUN2000Device(client=child_client, model_name="SUN2000", primary_device=emma)
+
+    with pytest.raises(ValueError, match="one byte"):
+        await child.get_performance_data(256, 0, 1)
+    with pytest.raises(ValueError, match="start_time"):
+        await child.get_performance_data(PerformanceRequestType.HOUR_POWER, 200, 100)
+    with pytest.raises(ValueError, match="cycle"):
+        await child.get_performance_data(PerformanceRequestType.HOUR_POWER, 0, 1, cycle=-5)
+
+    emma_client.get.assert_not_called()
+    child_client.get_performance_data_frames.assert_not_called()
 
 
 def test_feature_mask_30316_all_ones_decodes_as_a_mask() -> None:

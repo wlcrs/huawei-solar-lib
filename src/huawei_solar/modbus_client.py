@@ -498,6 +498,9 @@ def validate_performance_data_request(request_type: int, start_time: int, end_ti
     if not (0 <= start_time <= MAX_U32 and 0 <= end_time <= MAX_U32):
         msg = f"Performance data time window must be unsigned 32-bit epochs, got {start_time}..{end_time}"
         raise ValueError(msg)
+    if start_time > end_time:
+        msg = f"Performance data start_time ({start_time}) must not exceed end_time ({end_time})"
+        raise ValueError(msg)
 
 
 def create_client(

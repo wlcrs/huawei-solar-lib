@@ -717,6 +717,7 @@ class InverterPerformanceDataFile:
             request_type = PerformanceRequestType(request_type)
 
         gain = self.GAINS.get(request_type, 100)
+        validate_performance_data_cycle(cycle)
         # like before, a cycle of 0 (or None) means the default for the request type
         cycle_seconds = cycle or self.DEFAULT_CYCLES.get(request_type, 300)
         if isinstance(file_data, bytes):
@@ -786,6 +787,13 @@ class InverterPerformanceDataFile:
         return start.replace(year=year, month=month, day=min(start.day, monthrange(year, month)[1]))
 
 
+def validate_performance_data_cycle(cycle: int | None) -> None:
+    """Raise ValueError if an explicit performance data cycle is negative."""
+    if cycle is not None and cycle < 0:
+        msg = f"Performance data cycle must be non-negative, got {cycle}"
+        raise ValueError(msg)
+
+
 __all__ = [
     "INVALID_OPTIMIZER_POSITION",
     "OPTIMIZER_ALARM_CODES",
@@ -804,4 +812,5 @@ __all__ = [
     "OptimizerSystemInformationDataFile",
     "PerformanceDataPoint",
     "PerformanceRequestType",
+    "validate_performance_data_cycle",
 ]

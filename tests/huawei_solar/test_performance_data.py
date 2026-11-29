@@ -254,9 +254,20 @@ def test_parse_rejects_frame_of_another_request_type() -> None:
         InverterPerformanceDataFile([frame], request_type=PerformanceRequestType.HOUR_POWER)
 
 
-@pytest.mark.parametrize(("request_type", "start", "end"), [(256, 0, 1), (-1, 0, 1), (0, -1, 1), (0, 0, 1 << 32)])
+@pytest.mark.parametrize(
+    ("request_type", "start", "end"),
+    [(256, 0, 1), (-1, 0, 1), (0, -1, 1), (0, 0, 1 << 32), (0, 10, 5)],
+)
 async def test_client_rejects_out_of_range_request(request_type: int, start: int, end: int) -> None:
     client = AsyncHuaweiSolarClient(Mock(), unit_id=3)
 
     with pytest.raises(ValueError, match="Performance data"):
         await client.get_performance_data_frames(request_type, start, end)
+
+
+def test_parse_rejects_negative_cycle_and_treats_zero_as_default() -> None:
+    with pytest.raises(ValueError, match="cycle"):
+        InverterPerformanceDataFile(_segment(0, 0, 1000), PerformanceRequestType.HOUR_POWER, cycle=-60)
+
+    points = InverterPerformanceDataFile(_segment(0, 0, 1000), PerformanceRequestType.HOUR_POWER, cycle=0).data_points
+    assert points[1].time == datetime.fromtimestamp(3600, tz=UTC)
