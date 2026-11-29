@@ -99,6 +99,7 @@ REGISTERS: dict[rn.RegisterName, RegisterDefinition[Any]] = {
     rn.FEATURE_MASK_30320: U16Register(rv.FeatureMask30320, 1, 30320, target_device=TargetDevice.SUN2000),
     rn.FEATURE_MASK_30341: U16Register(rv.FeatureMask30341, 1, 30341, target_device=TargetDevice.SUN2000),
     rn.FEATURE_MASK_30342: U16Register(rv.FeatureMask30342, 1, 30342, target_device=TargetDevice.SUN2000),
+    rn.FEATURE_MASK_30343: U16Register(rv.FeatureMask30343, 1, 30343, target_device=TargetDevice.SUN2000),
     rn.FEATURE_MASK_30350: U16Register(rv.FeatureMask30350, 1, 30350, target_device=TargetDevice.SUN2000),
     rn.REALTIME_MAX_ACTIVE_CAPABILITY: I32Register(None, 1, 30366),
     rn.REALTIME_MAX_INDUCTIVE_REACTIVE_CAPACITY: I32Register(None, 1, 30368),

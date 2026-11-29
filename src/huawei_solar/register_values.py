@@ -1472,6 +1472,13 @@ class FeatureMask30342(IntFlag):
     """
 
 
+class FeatureMask30343(IntFlag):
+    """Feature mask flags (register 30343), from the FusionSolar app. Only the bits used here are named."""
+
+    TOU_DISCHARGE_TO_GRID_AND_LOAD = 1 << 5
+    """Support for ChargeFlag.DISCHARGE_TO_GRID_AND_LOAD (2) in inverter TOU periods (47255)."""
+
+
 class FeatureMask30283(IntFlag):
     """Third-party dispatch and grid-connection feature mask flags (Register 30283).
 

@@ -192,6 +192,7 @@ async def test_supports_ess_low_power_when_bit_set(
         rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342.ESS_LOW_POWER, None),
+        rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD, None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
         rn.METER_STATUS: ReadException(_READ_FAILED_MSG),
         rn.DAYLIGHT_SAVING_TIME: Result(value=False, unit=None),
@@ -221,6 +222,7 @@ async def test_supports_ess_low_power_when_bit_set(
     assert sun2000_device.supports_charge_from_grid_power is True
     assert sun2000_device.supports_discharge_power_adjustment is True
     assert sun2000_device.supports_recharge is True
+    assert sun2000_device.supports_tou_discharge_to_grid_and_load is True
     assert sun2000_device.supports_third_party_control is True
 
 
@@ -247,6 +249,7 @@ async def test_supports_ess_low_power_when_bit_cleared(
         rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342(0), None),
+        rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343(0), None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
         rn.METER_STATUS: ReadException(_READ_FAILED_MSG),
         rn.DAYLIGHT_SAVING_TIME: ReadException(_READ_FAILED_MSG),
@@ -276,6 +279,7 @@ async def test_supports_ess_low_power_when_bit_cleared(
     assert sun2000_device.supports_charge_from_grid_power is False
     assert sun2000_device.supports_discharge_power_adjustment is False
     assert sun2000_device.supports_recharge is False
+    assert sun2000_device.supports_tou_discharge_to_grid_and_load is False
     assert sun2000_device.supports_third_party_control is False
 
 
@@ -304,6 +308,7 @@ async def test_supports_ess_low_power_when_connected_through_emma(
         rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342.ESS_LOW_POWER, None),
+        rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD, None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
         rn.METER_STATUS: ReadException(_READ_FAILED_MSG),
         rn.DAYLIGHT_SAVING_TIME: Result(value=False, unit=None),
@@ -370,6 +375,7 @@ async def test_off_grid_switch_needs_feature_mask_30316(
         rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342(0), None),
+        rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343(0), None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
         rn.METER_STATUS: ReadException(_READ_FAILED_MSG),
         rn.DAYLIGHT_SAVING_TIME: ReadException(_READ_FAILED_MSG),
@@ -416,6 +422,7 @@ async def test_supports_ess_low_power_when_read_exception(
         rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30342: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
+        rn.FEATURE_MASK_30343: ReadException(_READ_FAILED_MSG, modbus_exception_code=0x02),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
         rn.METER_STATUS: ReadException(_READ_FAILED_MSG),
         rn.DAYLIGHT_SAVING_TIME: ReadException(_READ_FAILED_MSG),
@@ -445,6 +452,7 @@ async def test_supports_ess_low_power_when_read_exception(
     assert sun2000_device.supports_charge_from_grid_power is False
     assert sun2000_device.supports_discharge_power_adjustment is False
     assert sun2000_device.supports_recharge is False
+    assert sun2000_device.supports_tou_discharge_to_grid_and_load is False
     assert sun2000_device.supports_third_party_control is False
 
 
@@ -472,6 +480,7 @@ async def _populate_with_mocked_responses(
         rn.FEATURE_MASK_30309: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30310: ReadException(_READ_FAILED_MSG),
         rn.FEATURE_MASK_30342: Result(rv.FeatureMask30342(0), None),
+        rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343(0), None),
         rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
         rn.METER_STATUS: ReadException(_READ_FAILED_MSG),
         rn.DAYLIGHT_SAVING_TIME: ReadException(_READ_FAILED_MSG),
@@ -509,10 +518,12 @@ async def test_battery_feature_support_lg_resu(
                 rv.FeatureMask30306.BATTERY_RECHARGE | rv.FeatureMask30306.DISCHARGE_POWER_ADJUSTMENT,
                 None,
             ),
+            rn.FEATURE_MASK_30343: AssertionError("FEATURE_MASK_30343 should not be read without LUNA2000"),
         },
     )
 
     assert sun2000_device.supports_recharge is False
+    assert sun2000_device.supports_tou_discharge_to_grid_and_load is False
     assert sun2000_device.supports_charge_from_grid_power is True
     assert sun2000_device.supports_discharge_power_adjustment is True
     assert sun2000_device.supports_third_party_control is True
@@ -563,9 +574,11 @@ async def test_recharge_supported_on_battery_2_luna2000(
             rn.STORAGE_UNIT_1_PRODUCT_MODEL: Result(StorageProductModel.NONE, None),
             rn.STORAGE_UNIT_2_PRODUCT_MODEL: Result(StorageProductModel.HUAWEI_LUNA2000, None),
             rn.FEATURE_MASK_30306: Result(rv.FeatureMask30306.BATTERY_RECHARGE, None),
+            rn.FEATURE_MASK_30343: Result(rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD, None),
         },
     )
     assert sun2000_device.supports_recharge is True
+    assert sun2000_device.supports_tou_discharge_to_grid_and_load is True
 
 
 async def test_invalid_none_feature_masks_resolve_to_false(
@@ -581,12 +594,14 @@ async def test_invalid_none_feature_masks_resolve_to_false(
             rn.FEATURE_MASK_30283: Result(None, None),
             rn.FEATURE_MASK_30306: Result(None, None),
             rn.FEATURE_MASK_30342: Result(None, None),
+            rn.FEATURE_MASK_30343: Result(None, None),
             rn.FEATURE_MASK_30341: Result(rv.FeatureMask30341(0), None),
         },
     )
     assert sun2000_device.supports_charge_from_grid_power is False
     assert sun2000_device.supports_discharge_power_adjustment is False
     assert sun2000_device.supports_recharge is False
+    assert sun2000_device.supports_tou_discharge_to_grid_and_load is False
     assert sun2000_device.supports_third_party_control is False
     assert sun2000_device.supports_ess_low_power is False
 
@@ -646,6 +661,7 @@ async def test_populate_additional_fields_meter_queried_only_once(
             rn.FEATURE_MASK_30306,
             rn.FEATURE_MASK_30341,
             rn.FEATURE_MASK_30342,
+            rn.FEATURE_MASK_30343,
             rn.DAYLIGHT_SAVING_TIME,
             rn.TIME_ZONE,
         ):

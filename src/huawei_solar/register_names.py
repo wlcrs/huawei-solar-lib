@@ -44,6 +44,8 @@ FEATURE_MASK_30320 = RegisterName("feature_mask_30320")
 FEATURE_MASK_30341 = RegisterName("feature_mask_30341")
 """Feature mask 30341; bit 12 (FeatureMask30341.PARAMETER_LOCK) puts PARAMETER_LOCK_FLAGS in force."""
 FEATURE_MASK_30342 = RegisterName("feature_mask_30342")
+FEATURE_MASK_30343 = RegisterName("feature_mask_30343")
+"""Feature mask 30343; bit 5 (FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD) gates TOU flag 2."""
 FEATURE_MASK_30350 = RegisterName("feature_mask_30350")
 PARAMETER_LOCK_FLAGS = RegisterName("parameter_lock_flags")
 """Inverter settings that an energy manager (EMMA) holds (see ParameterLockFlags).

@@ -525,7 +525,13 @@ async def test_sun2000_battery_capacity_control_gated_by_mount_controller(
     inverter.battery_1_type = rv.StorageProductModel.HUAWEI_LUNA2000
 
     async def inv_get(name: rn.RegisterName) -> Result[Any]:
-        if name in (rn.FEATURE_MASK_2, rn.FEATURE_MASK_30306, rn.FEATURE_MASK_30283, rn.FEATURE_MASK_30342):
+        if name in (
+            rn.FEATURE_MASK_2,
+            rn.FEATURE_MASK_30306,
+            rn.FEATURE_MASK_30283,
+            rn.FEATURE_MASK_30342,
+            rn.FEATURE_MASK_30343,
+        ):
             return Result(0xFFFF_FFFF, None)
         raise ReadException(name)
 
@@ -539,3 +545,4 @@ async def test_sun2000_battery_capacity_control_gated_by_mount_controller(
     assert inverter.supports_charge_from_grid_power is expected_capacity_control
     assert inverter.supports_discharge_power_adjustment is expected_capacity_control
     assert inverter.supports_recharge is expected_capacity_control
+    assert inverter.supports_tou_discharge_to_grid_and_load is expected_capacity_control

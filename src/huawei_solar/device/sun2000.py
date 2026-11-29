@@ -52,6 +52,7 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
     supports_dongle_charge_power_limit: bool = False
     supports_charge_from_grid_power: bool = False
     supports_discharge_power_adjustment: bool = False
+    supports_tou_discharge_to_grid_and_load: bool = False
     supports_recharge: bool = False
     supports_third_party_control: bool = False
     """Whether the inverter supports the maintenance storage recharge feature.
@@ -207,6 +208,11 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
                 has_luna2000
                 and feature_mask_30306 is not None
                 and bool(feature_mask_30306 & rv.FeatureMask30306.BATTERY_RECHARGE)
+            )
+
+            feature_mask_30343 = await self._read_feature_mask(rn.FEATURE_MASK_30343) if has_luna2000 else None
+            self.supports_tou_discharge_to_grid_and_load = feature_mask_30343 is not None and bool(
+                feature_mask_30343 & rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD
             )
 
         feature_mask_30283 = await self._read_feature_mask(rn.FEATURE_MASK_30283)
