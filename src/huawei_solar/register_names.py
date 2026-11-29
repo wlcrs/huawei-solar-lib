@@ -36,6 +36,8 @@ FEATURE_MASK_4 = RegisterName("feature_mask_4")
 FEATURE_MASK_30283 = RegisterName("feature_mask_30283")
 FEATURE_MASK_30306 = RegisterName("feature_mask_30306")
 FEATURE_MASK_30308 = RegisterName("feature_mask_30308")
+FEATURE_MASK_30309 = RegisterName("feature_mask_30309")
+FEATURE_MASK_30310 = RegisterName("feature_mask_30310")
 FEATURE_MASK_30315 = RegisterName("feature_mask_30315")
 FEATURE_MASK_30316 = RegisterName("feature_mask_30316")
 FEATURE_MASK_30320 = RegisterName("feature_mask_30320")
@@ -509,6 +511,12 @@ YEARLY_FEED_IN_TO_GRID = RegisterName("yearly_feed_in_to_grid")
 MONTHLY_SUPPLY_FROM_GRID = RegisterName("monthly_supply_from_grid")
 YEARLY_SUPPLY_FROM_GRID = RegisterName("yearly_supply_from_grid")
 BACKUP_TIME_NOTIFICATION_THRESHOLD = RegisterName("backup_time_notification_threshold")
+"""Estimated remaining off-grid backup time (min), despite the name.
+
+The public interface definitions label 30406 like the neighbouring setting. The FusionSolar app shows 30406 as the
+remaining backup time (it reads 1107 and 513 min on an EMMA-A02, outside the threshold's 5-60 range); the warning
+threshold is EMMA_BACKUP_TIME_WARNING_THRESHOLD (41216).
+"""
 ENERGY_CHARGED_THIS_MONTH = RegisterName("energy_charged_this_month")
 ENERGY_DISCHARGED_THIS_MONTH = RegisterName("energy_discharged_this_month")
 EMMA_EXTERNAL_METER_RUNNING_STATUS = RegisterName("emma_external_meter_running_status")
@@ -1203,7 +1211,11 @@ GRID_OUTPUT_MODE = RegisterName("grid_output_mode")
 ISLANDING_PROTECTION = RegisterName("islanding_protection")
 """Active islanding protection enable / disable."""
 INSULATION_RESISTANCE_PROTECTION_THRESHOLD = RegisterName("insulation_resistance_protection_threshold")
-"""Insulation resistance protection threshold (0.01 MOhm)."""
+"""Insulation resistance protection threshold (0.01 MOhm), older protocol versions.
+
+On V3 inverters 42003 is the frequency level: do not write it there. INSULATION_RESISTANCE_PROTECTION_THRESHOLD_V3
+(42097) reads the threshold.
+"""
 COMMUNICATION_INTERRUPT_SHUTDOWN = RegisterName("communication_interrupt_shutdown")
 """Automatic inverter shutdown upon communication disconnection."""
 COMMUNICATION_RESUME_STARTUP = RegisterName("communication_resume_startup")
@@ -1215,7 +1227,20 @@ INNER_PID_COMPENSATION_DIRECTION = RegisterName("inner_pid_compensation_directio
 AUTO_START_RECOVERY = RegisterName("auto_start_recovery")
 """Automatic restart on fault recovery."""
 AFCI_MODE = RegisterName("afci_mode")
-"""AFCI (Arc Fault Circuit Interrupter) operation mode."""
+"""AFCI (Arc Fault Circuit Interrupter) operation mode, older protocol versions.
+
+On V3 inverters 42730 starts an AFCI inspection: do not write it there. AFCI_ENABLED (42073) reads whether AFCI is
+enabled.
+"""
+OFF_GRID_MODE = RegisterName("off_grid_mode")
+"""Whether the inverter's off-grid (backup) mode is enabled (42045).
+
+Gated by FeatureMask30308.BACKUP_OFF_GRID_SWITCHING.
+"""
+AFCI_ENABLED = RegisterName("afci_enabled")
+"""Whether arc-fault detection (AFCI) is enabled (V3, register 42073). Gated by FeatureMask30309.AFCI."""
+INSULATION_RESISTANCE_PROTECTION_THRESHOLD_V3 = RegisterName("insulation_resistance_protection_threshold_v3")
+"""Insulation resistance protection threshold (V3, register 42097, MOhm). Gated by FeatureMask30310."""
 
 # Energy Storage (ESS)
 STORAGE_HEATING_STATUS = RegisterName("storage_heating_status")
@@ -1389,3 +1414,11 @@ If disabled, the load is supplied until the battery is empty.
 """
 SMARTLOAD_SERIAL_NUMBER = RegisterName("smartload_serial_number")
 """Serial number of the SmartLoad (derived from the EMMA serial number)."""
+
+# EMMA backup and time settings, from the "Backup power settings" and "Time setting" pages of the FusionSolar app.
+EMMA_BACKUP_TIME_WARNING_THRESHOLD = RegisterName("emma_backup_time_warning_threshold")
+"""Backup time below which the EMMA warns (min, 5-60)."""
+EMMA_LAST_NTP_SYNC_TIME = RegisterName("emma_last_ntp_sync_time")
+"""Time of the last successful NTP synchronisation of the EMMA (local wall-clock time, transformed to UTC)."""
+EMMA_CLOCK_SOURCE = RegisterName("emma_clock_source")
+"""Where the EMMA takes its time from (see EmmaClockSource)."""
