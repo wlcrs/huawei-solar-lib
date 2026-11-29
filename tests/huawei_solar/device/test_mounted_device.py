@@ -523,22 +523,14 @@ async def test_sun2000_battery_capacity_control_gated_by_mount_controller(
     parent = parent_factory()
     inverter = SUN2000Device(client=_mock_client(3), model_name="SUN2000", primary_device=parent)
     inverter.battery_1_type = rv.StorageProductModel.HUAWEI_LUNA2000
-
-    async def inv_get(name: rn.RegisterName) -> Result[Any]:
-        if name in (
-            rn.FEATURE_MASK_2,
-            rn.FEATURE_MASK_30306,
-            rn.FEATURE_MASK_30283,
-            rn.FEATURE_MASK_30342,
-            rn.FEATURE_MASK_30343,
-        ):
-            return Result(0xFFFF_FFFF, None)
-        raise ReadException(name)
-
-    cast("AsyncMock", inverter.client.get).side_effect = inv_get
-
-    feature_mask_3 = rv.FeatureMask3.CAPACITY_CONTROL | rv.FeatureMask3.SECONDARY_GRID_TIED_CHARGE_POWER_LIMIT
-    await inverter._populate_battery_feature_support(feature_mask_3)
+    inverter._feature_masks = {
+        rn.FEATURE_MASK_2: 0xFFFF_FFFF,
+        rn.FEATURE_MASK_3: rv.FeatureMask3.CAPACITY_CONTROL | rv.FeatureMask3.SECONDARY_GRID_TIED_CHARGE_POWER_LIMIT,
+        rn.FEATURE_MASK_30306: 0xFFFF_FFFF,
+        rn.FEATURE_MASK_30283: 0xFFFF_FFFF,
+        rn.FEATURE_MASK_30342: 0xFFFF_FFFF,
+        rn.FEATURE_MASK_30343: 0xFFFF_FFFF,
+    }
 
     assert inverter.supports_capacity_control is expected_capacity_control
     assert inverter.supports_dongle_charge_power_limit is expected_capacity_control

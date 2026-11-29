@@ -3,6 +3,7 @@
 import logging
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from typing import Any
 
 from huawei_solar import register_names as rn
@@ -28,15 +29,9 @@ class EMMADevice(HuaweiSolarDevice):
     software_version: str
     battery_type: rv.StorageProductModel = rv.StorageProductModel.NONE
     has_battery: bool = False
-    supports_capacity_control: bool = False
-    supports_power_limited_grid_connection: bool = True
-    supports_di_scheduling: bool = True
     supports_system_state: bool = False
     supports_active_alarm_counts: bool = False
-    supports_backup_settings: bool = False
-    supports_power_supply_configuration: bool = False
-    supports_time_settings: bool = False
-    supports_estimated_backup_time: bool = False
+    _capacity_control_fallback: bool = False
     _utc_offset: timedelta | None = None
 
     @classmethod
@@ -110,38 +105,21 @@ class EMMADevice(HuaweiSolarDevice):
         else:
             self.has_battery = await self._probe_battery_presence(model_supported=model_supported)
 
-        feature_mask_30164: rv.EmmaFeatureMask30164 | None = None
-        try:
-            feature_mask_30164 = (await self.client.get(rn.EMMA_FEATURE_MASK_30164)).value
-        except ReadException:
-            _LOGGER.debug("EMMA feature mask 30164 not supported by device %d", self.client.unit_id)
+        self._feature_masks.update(await self._read_feature_mask_batch([rn.EMMA_FEATURE_MASK_30164]))
 
-        if feature_mask_30164 is not None:
-            # Register 30164 is an inverted (hide/disable) bitmask: bit == 1 disables the feature.
-            self.supports_power_limited_grid_connection = not bool(
-                feature_mask_30164 & rv.EmmaFeatureMask30164.POWER_LIMITED_GRID_CONNECTION
-            )
-            self.supports_di_scheduling = not bool(feature_mask_30164 & rv.EmmaFeatureMask30164.DI_SCHEDULING)
-        else:
-            self.supports_power_limited_grid_connection = True
-            self.supports_di_scheduling = True
-
-        if not self.has_battery or self.battery_type == rv.StorageProductModel.LG_RESU:
-            self.supports_capacity_control = False
-            return
-
-        if feature_mask_30164 is not None:
-            self.supports_capacity_control = not bool(feature_mask_30164 & rv.EmmaFeatureMask30164.CAPACITY_CONTROL)
-            return
-
-        # Older EMMA firmware may not expose register 30164 (or may return 0xFFFFFFFF);
-        # fall back to probing register 40200 directly.
-        try:
-            await self.client.get(rn.EMMA_CAPACITY_CONTROL_MODE)
-            self.supports_capacity_control = True
-        except ReadException:
-            _LOGGER.debug("EMMA capacity control not supported by device %d", self.client.unit_id)
-            self.supports_capacity_control = False
+        if (
+            self.has_battery
+            and self.battery_type != rv.StorageProductModel.LG_RESU
+            and self._mask(rn.EMMA_FEATURE_MASK_30164) is None
+        ):
+            # Older EMMA firmware may not expose register 30164 (or may return 0xFFFFFFFF);
+            # fall back to probing register 40200 directly.
+            try:
+                await self.client.get(rn.EMMA_CAPACITY_CONTROL_MODE)
+                self._capacity_control_fallback = True
+            except ReadException:
+                _LOGGER.debug("EMMA capacity control not supported by device %d", self.client.unit_id)
+                self._capacity_control_fallback = False
 
     async def _populate_app_feature_support(self) -> None:
         """Probe registers taken from the FusionSolar app: system state, alarm counts, backup and time settings.
@@ -169,17 +147,54 @@ class EMMADevice(HuaweiSolarDevice):
             _LOGGER.debug("EMMA active alarm counts not available on device %d: %s", self.client.unit_id, err)
 
         # Feature mask 30122 tells which backup and time settings the FusionSolar app shows for this EMMA.
-        feature_mask_30122 = rv.EmmaFeatureMask30122(0)
-        try:
-            feature_mask_30122 = (await self.client.get(rn.EMMA_FEATURE_MASK_30122)).value or feature_mask_30122
-        except (ReadException, TimeoutError) as err:
-            _LOGGER.debug("EMMA feature mask 30122 not available on device %d: %s", self.client.unit_id, err)
-        self.supports_backup_settings = bool(feature_mask_30122 & rv.EmmaFeatureMask30122.BACKUP_SEAMLESS_SWITCH)
-        self.supports_power_supply_configuration = bool(
-            feature_mask_30122 & rv.EmmaFeatureMask30122.GENERATOR_AND_MAINS_ANOMALY_DETECTION
+        self._feature_masks.update(
+            await self._read_feature_mask_batch([rn.EMMA_FEATURE_MASK_30122], ignore_timeout=True)
         )
-        self.supports_time_settings = bool(feature_mask_30122 & rv.EmmaFeatureMask30122.NTP_CLOCK_SOURCE)
-        self.supports_estimated_backup_time = bool(feature_mask_30122 & rv.EmmaFeatureMask30122.OFF_GRID_BACKUP_TIME)
+
+    @cached_property
+    def supports_power_limited_grid_connection(self) -> bool:
+        """Whether the EMMA supports power-limited grid connection (inverted bit in 30164)."""
+        # Register 30164 is an inverted (hide/disable) bitmask: bit == 1 disables the feature.
+        mask = self._mask(rn.EMMA_FEATURE_MASK_30164)
+        return mask is None or not bool(mask & rv.EmmaFeatureMask30164.POWER_LIMITED_GRID_CONNECTION)
+
+    @cached_property
+    def supports_di_scheduling(self) -> bool:
+        """Whether the EMMA supports DI scheduling (inverted bit in 30164)."""
+        mask = self._mask(rn.EMMA_FEATURE_MASK_30164)
+        return mask is None or not bool(mask & rv.EmmaFeatureMask30164.DI_SCHEDULING)
+
+    @cached_property
+    def supports_capacity_control(self) -> bool:
+        """Whether the EMMA supports battery capacity control."""
+        if not self.has_battery or self.battery_type == rv.StorageProductModel.LG_RESU:
+            return False
+        mask = self._mask(rn.EMMA_FEATURE_MASK_30164)
+        if mask is not None:
+            return not bool(mask & rv.EmmaFeatureMask30164.CAPACITY_CONTROL)
+        return self._capacity_control_fallback
+
+    @cached_property
+    def supports_backup_settings(self) -> bool:
+        """Whether the EMMA supports backup seamless switch settings."""
+        return self._has_mask_bit(rn.EMMA_FEATURE_MASK_30122, rv.EmmaFeatureMask30122.BACKUP_SEAMLESS_SWITCH)
+
+    @cached_property
+    def supports_power_supply_configuration(self) -> bool:
+        """Whether the EMMA supports generator and mains anomaly detection settings."""
+        return self._has_mask_bit(
+            rn.EMMA_FEATURE_MASK_30122, rv.EmmaFeatureMask30122.GENERATOR_AND_MAINS_ANOMALY_DETECTION
+        )
+
+    @cached_property
+    def supports_time_settings(self) -> bool:
+        """Whether the EMMA supports NTP clock source settings."""
+        return self._has_mask_bit(rn.EMMA_FEATURE_MASK_30122, rv.EmmaFeatureMask30122.NTP_CLOCK_SOURCE)
+
+    @cached_property
+    def supports_estimated_backup_time(self) -> bool:
+        """Whether the EMMA supports off-grid backup time estimation."""
+        return self._has_mask_bit(rn.EMMA_FEATURE_MASK_30122, rv.EmmaFeatureMask30122.OFF_GRID_BACKUP_TIME)
 
     def _update_utc_offset(self, local_time: object, system_time: object) -> None:
         """Update the derived UTC offset from raw EMMA local and system times."""

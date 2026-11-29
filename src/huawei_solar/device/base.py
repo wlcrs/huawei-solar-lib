@@ -87,6 +87,7 @@ class HuaweiSolarDevice(ABC):
         self.model_name = model_name
         self.update_lock = primary_device.update_lock if primary_device else asyncio.Lock()
         self.primary_device = primary_device
+        self._feature_masks: dict[rn.RegisterName, int | None] = {}
 
     @classmethod
     async def create(
@@ -139,6 +140,37 @@ class HuaweiSolarDevice(ABC):
         Used by subclasses to prevent read-errors in certain cases.
         """
         return register_names
+
+    async def _read_feature_mask_batch(
+        self,
+        names: list[rn.RegisterName],
+        *,
+        ignore_timeout: bool = False,
+    ) -> dict[rn.RegisterName, int | None]:
+        """Read a bounded batch of feature masks in one Modbus request."""
+        ignored_errors: tuple[type[Exception], ...] = (
+            (ReadException, TimeoutError) if ignore_timeout else (ReadException,)
+        )
+        try:
+            if len(names) == 1:
+                result = await self.client.get(names[0])
+                results = {names[0]: result}
+            else:
+                results = await self.client.get_multiple_as_dict(names)
+        except ignored_errors:
+            _LOGGER.debug("Feature mask batch %s not supported by device %d", ", ".join(names), self.client.unit_id)
+            return {}
+        return {name: res.value if isinstance(res.value, int) else None for name, res in results.items()}
+
+    def _mask(self, register_name: rn.RegisterName) -> int | None:
+        """Return the cached feature mask value for a register, or None if unavailable."""
+        masks: dict[rn.RegisterName, int | None] = getattr(self, "_feature_masks", {})
+        return masks.get(register_name)
+
+    def _has_mask_bit(self, register_name: rn.RegisterName, flag: int) -> bool:
+        """Return True if the cached feature mask is present and has `flag` set."""
+        mask = self._mask(register_name)
+        return mask is not None and bool(mask & flag)
 
     @property
     def _parent_controller(self) -> "HuaweiSolarDevice | None":
