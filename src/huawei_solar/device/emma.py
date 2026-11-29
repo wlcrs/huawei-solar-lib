@@ -21,9 +21,8 @@ class EMMADevice(HuaweiSolarDevice):
     Also called 'SmartHEMS' by Huawei.
     """
 
-    # Alarm files of the EMMA and of the devices behind it are read through the EMMA, like FusionSolar does.
+    # EMMA is a mount master whose active alarms use the HEMS control-word flag layout (bits 11/10).
     _is_mount_master = True
-    _routes_mounted_alarms = True
     _uses_hems_alarm_layout = True
 
     software_version: str

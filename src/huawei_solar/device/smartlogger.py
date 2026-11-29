@@ -14,10 +14,9 @@ from .base import HuaweiSolarDevice
 class SmartLoggerDevice(HuaweiSolarDevice):
     """A SmartLogger device."""
 
-    # History alarms keep query tag 0x24 via `_is_mount_master`, as FusionSolar sends it (with big-endian times
-    # to a SmartLogger V5, which is not detected here). FusionSolar also reads the active alarms of a SmartLogger
-    # and of the devices behind it through unit 0 (E0 02 <address> 00), but that has not been tested on a
-    # SmartLogger, so `_routes_mounted_alarms` stays False and active alarms are still read on the device's own unit.
+    # Mount master: active alarms of the SmartLogger and its mounted devices route through unit 0
+    # (`E0 02 <address> 00`) using standard control-word flag bits (12/11), and history alarms use tag 0x24
+    # (FusionSolar sends big-endian times to a SmartLogger V5, which is not detected here).
     _is_mount_master = True
 
     software_version: str | None = None

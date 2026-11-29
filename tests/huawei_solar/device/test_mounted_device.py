@@ -238,7 +238,7 @@ async def test_sun2000_behind_smartlogger_clock_delegation(
     active_payload = struct.pack(
         ActiveAlarmsDataFile.RECORD_STRUCT, 1, 0, 2001, int(local_wall.timestamp()), 0, 0, b"\x00\x01"
     )
-    monkeypatch.setattr(inverter, "read_file", AsyncMock(return_value=active_payload))
+    monkeypatch.setattr(smartlogger, "read_file", AsyncMock(return_value=active_payload))
 
     assert (await inverter.get(rn.STARTUP_TIME)).value == expected_utc
     (alarm,) = await inverter.get_active_alarms()

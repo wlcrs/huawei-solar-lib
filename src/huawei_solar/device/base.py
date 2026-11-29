@@ -67,11 +67,8 @@ class HuaweiSolarDevice(ABC):
     # True on plant/site controllers (EMMA, SmartLogger) that manage mounted sub-devices,
     # as opposed to any transport/lock parent (e.g. a cascaded SUN2000 or an SDongle).
     _is_mount_master: ClassVar[bool] = False
-    # When True on a mount master, active alarm files of the master and its mounted devices are read
-    # through the master's unit with custom data E0 02 <address> 00.
-    _routes_mounted_alarms: ClassVar[bool] = False
     # When True, active alarm records use the EMMA/HEMS control-word flag layout (TopN/Location bits 11/10
-    # instead of 12/11). Kept separate from `_routes_mounted_alarms` because SmartLogger does not use HEMS bits.
+    # instead of 12/11 used by SmartLogger and standalone inverters).
     _uses_hems_alarm_layout: ClassVar[bool] = False
 
     def __init__(
@@ -423,13 +420,6 @@ class HuaweiSolarDevice(ABC):
         assert self.update_lock.locked(), "update_lock must be held when calling _raw_set"
         return await self.client.set(name, value)
 
-    def _alarm_router(self) -> "HuaweiSolarDevice | None":
-        """Return the mount master through which this device's active alarm file is read (possibly itself), if any."""
-        master = self._mount_master
-        if master is not None and master._routes_mounted_alarms:  # noqa: SLF001 (same class hierarchy)
-            return master
-        return None
-
     async def get_active_alarms(
         self,
         equip_id: int = 0,
@@ -439,15 +429,15 @@ class HuaweiSolarDevice(ABC):
     ) -> list[ActiveAlarm]:
         """Read the active alarms of this device from the active alarms file (0xA1).
 
-        Like FusionSolar, the active alarms of an EMMA and of the devices behind it are read through the EMMA's
-        unit with custom data `E0 02 <address> 00`: the device's unit id, or 0xFF for the EMMA itself. Other
-        devices are read on their own unit with custom data `11 04 00000000`. `direct=True` forces the latter for
-        a device behind an EMMA.
+        Like FusionSolar, the active alarms of an EMMA or SmartLogger and of the devices mounted behind it are
+        read through the controller's unit with custom data `E0 02 <address> 00`: the device's unit id, or 0xFF
+        for the controller itself. Other devices are read on their own unit with custom data `11 04 00000000`.
+        `direct=True` forces the latter for a controller or mounted device.
 
-        Occurrence times are converted from the device's local wall-clock time to UTC; behind an EMMA with the
-        EMMA's offset, which is read again first. A file that the device is still preparing is asked for again
-        `retries` times (default: see `read_file`), then FileNotReadyError is raised; it is never reported as
-        "no alarms".
+        Occurrence times are converted from the device's local wall-clock time to UTC; behind an EMMA or
+        SmartLogger with the controller's offset (which for EMMA is read again first). A file that the device is
+        still preparing is asked for again `retries` times (default: see `read_file`), then FileNotReadyError is
+        raised; it is never reported as "no alarms".
 
         `equip_id` is deprecated and ignored: the value of the 0x11 query is not a device selector, FusionSolar
         always sends 0. Call this method on the device whose alarms are wanted instead.
@@ -460,16 +450,16 @@ class HuaweiSolarDevice(ABC):
             )
 
         await self._refresh_clock()
-        router = None if direct else self._alarm_router()
-        if router is not None:
-            target = None if router is self else self.client.unit_id
-            # read_file takes the update lock, which is shared with the EMMA: take it only there.
-            file_data = await router.read_file(
+        master = None if direct else self._mount_master
+        if master is not None:
+            target = None if master is self else self.client.unit_id
+            # read_file takes the update lock, which is shared with the controller: take it only there.
+            file_data = await master.read_file(
                 ActiveAlarmsDataFile.FILE_TYPE,
                 ActiveAlarmsDataFile.query_mounted_active_alarms(target),
                 **_retries_kwarg(retries),
             )
-            hems_layout = router._uses_hems_alarm_layout  # noqa: SLF001 (same class hierarchy)
+            hems_layout = master._uses_hems_alarm_layout  # noqa: SLF001 (same class hierarchy)
         else:
             file_data = await self.read_file(
                 ActiveAlarmsDataFile.FILE_TYPE,

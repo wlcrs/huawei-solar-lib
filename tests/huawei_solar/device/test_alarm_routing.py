@@ -1,9 +1,9 @@
 """Tests for which unit and query the alarm files are read with, and for their time base.
 
-FusionSolar reads the active alarms of an EMMA and of the devices behind it through the EMMA (unit 0) with custom
-data E0 02 <address> 00, and those of a directly connected inverter on its own unit with 11 04 00000000. History
-alarms are always read on the device's own unit: tag 0x24 (little-endian) behind an EMMA or SmartLogger, tag 0x20
-(big-endian) otherwise. All file times are device-local wall-clock epochs.
+FusionSolar reads the active alarms of an EMMA or SmartLogger and of the devices behind it through the controller
+(unit 0) with custom data E0 02 <address> 00, and those of a directly connected inverter on its own unit with
+11 04 00000000. History alarms are always read on the device's own unit: tag 0x24 (little-endian) behind an EMMA
+or SmartLogger, tag 0x20 (big-endian) otherwise. All file times are device-local wall-clock epochs.
 """
 
 import asyncio
@@ -175,11 +175,14 @@ async def test_equip_id_is_deprecated_and_ignored(sun2000_device: SUN2000Device)
     read_file.assert_awaited_once_with(0xA1, bytes.fromhex("11 04 00 00 00 00"))
 
 
-async def test_smartlogger_active_alarms_still_read_on_own_unit() -> None:
+async def test_smartlogger_reads_its_own_active_alarms_with_e0_ff() -> None:
     smartlogger = SmartLoggerDevice(client=_client(0), model_name="SmartLogger")
 
     assert await smartlogger.get_active_alarms() == []
+    _get_file(smartlogger).assert_awaited_once_with(0xA1, bytes.fromhex("e0 02 ff 00"))
 
+    _get_file(smartlogger).reset_mock()
+    assert await smartlogger.get_active_alarms(direct=True) == []
     _get_file(smartlogger).assert_awaited_once_with(0xA1, bytes.fromhex("11 04 00 00 00 00"))
 
 
@@ -307,21 +310,17 @@ def test_to_device_epoch_with_host_timezone_across_dst(emma: EMMADevice) -> None
         time.tzset()
 
 
-async def test_routed_controller_without_hems_layout_uses_standard_flag_bits() -> None:
-    """_routes_mounted_alarms and _uses_hems_alarm_layout are independent capabilities."""
+async def test_smartlogger_routes_mounted_alarms_with_standard_flag_bits() -> None:
+    """SmartLogger routes mounted active alarms through unit 0 while decoding with standard bits 12/11."""
     # ctrl 0x0801 has bit 11 set (TopN in HEMS layout) and bit 12 clear (not TopN in standard layout),
     # so standard layout reads reason byte 1 (0x00) instead of byte 0 (0x03).
     record = struct.pack(ActiveAlarmsDataFile.RECORD_STRUCT, 3, 6, 4021, LOCAL_EPOCH, 0, 0x0801, b"\x03\x00")
-    controller = SmartLoggerDevice(client=_client(0, record), model_name="SmartLogger")
-    controller._routes_mounted_alarms = True  # type: ignore[misc]
-    child = SUN2000Device(client=_client(3), model_name="SUN2000", primary_device=controller)
+    smartlogger = SmartLoggerDevice(client=_client(0, record), model_name="SmartLogger")
+    child = SUN2000Device(client=_client(3), model_name="SUN2000", primary_device=smartlogger)
 
-    try:
-        (alarm,) = await child.get_active_alarms()
-    finally:
-        del controller._routes_mounted_alarms
+    (alarm,) = await child.get_active_alarms()
 
-    _get_file(controller).assert_awaited_once_with(0xA1, bytes.fromhex("e0 02 03 00"))
+    _get_file(smartlogger).assert_awaited_once_with(0xA1, bytes.fromhex("e0 02 03 00"))
     _get_file(child).assert_not_awaited()
     assert alarm.topn is False
     assert alarm.reason_id == 0
