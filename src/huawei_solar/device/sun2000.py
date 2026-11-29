@@ -1,9 +1,9 @@
 """Higher-level access to Huawei Solar inverters."""
 
 import logging
-from collections.abc import Mapping
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from typing import Any
 
 from huawei_solar import register_names as rn
@@ -60,37 +60,11 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
 
     battery_1_type: rv.StorageProductModel = rv.StorageProductModel.NONE
     battery_2_type: rv.StorageProductModel = rv.StorageProductModel.NONE
-    supports_capacity_control: bool = False
-    supports_ess_low_power: bool = False
-    supports_off_grid_switch: bool = False
-    supports_off_grid_mode: bool = False
-    supports_backup_voltage: bool = False
-    supports_afci: bool = False
-    supports_insulation_threshold: bool = False
-    supports_active_power_fail_safe: bool = False
-    supports_active_power_limitation_mode: bool = False
-    supports_dongle_charge_power_limit: bool = False
-    supports_charge_from_grid_power: bool = False
-    supports_discharge_power_adjustment: bool = False
-    supports_tou_discharge_to_grid_and_load: bool = False
-    supports_recharge: bool = False
-    supports_third_party_control: bool = False
-    """Whether the inverter supports the maintenance storage recharge feature.
-
-    In FusionSolar app: Maintenance > Battery maintenance > Forced charge and discharge.
-    Working mode = Recharge (or Maintenance charge).
-    Combine registers: set STORAGE_RECHARGE_TARGET_SOC (47783) between 40% - 60%,
-    then write 1 to STORAGE_RECHARGE_SIGNAL (47780) to start charging.
-    """
-    parameters_held_by_energy_manager: rv.ParameterLockFlags = rv.ParameterLockFlags(0)
-    """Inverter settings an energy manager (EMMA) holds. The FusionSolar app shows them read-only.
-
-    Read once during setup (30341 bit 12, then 30298); reload the device to pick up a change.
-    """
     power_meter_online = False
     power_meter_type: rv.MeterType | None = None
 
     _pv_registers: list[str]
+    _ess_low_power_readable: bool = False
 
     _time_zone: int | None = None
     _dst: bool | None = None
@@ -154,23 +128,18 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
 
     async def _populate_feature_support(self) -> None:
         """Check feature masks to determine supported hardware and firmware capabilities."""
-        masks: dict[rn.RegisterName, int | None] = {}
-        masks.update(await self._read_feature_mask_batch(_FEATURE_MASK_BATCH_1))
-        masks.update(await self._read_feature_mask_batch(_FEATURE_MASK_BATCH_2))
+        self._feature_masks: dict[rn.RegisterName, int | None] = {
+            **await self._read_feature_mask_batch(_FEATURE_MASK_BATCH_1),
+            **await self._read_feature_mask_batch(_FEATURE_MASK_BATCH_2),
+        }
 
-        raw_fm3 = masks.get(rn.FEATURE_MASK_3)
-        feature_mask_3 = rv.FeatureMask3(raw_fm3) if raw_fm3 is not None else rv.FeatureMask3(0)
-        self.supports_active_power_fail_safe = bool(
-            feature_mask_3 & rv.FeatureMask3.COMMUNICATION_FAIL_ACTIVE_POWER_DERATING
-        )
-        self.supports_active_power_limitation_mode = self.supports_active_power_fail_safe
-
-        await self._populate_backup_support(masks)
-        await self._populate_protection_support(masks)
-
-        await self._populate_parameters_held_by_energy_manager(masks)
-
-        await self._populate_battery_feature_support(feature_mask_3, masks)
+        # Some setups advertise 30342 bit 4 yet reject 47842 reads (e.g. IllegalDataValueError).
+        if self.battery_type != rv.StorageProductModel.NONE and self._has_mask_bit(
+            rn.FEATURE_MASK_30342, rv.FeatureMask30342.ESS_LOW_POWER
+        ):
+            self._ess_low_power_readable = await self._is_register_readable(rn.STORAGE_ESS_LOW_POWER)
+        else:
+            self._ess_low_power_readable = False
 
         with suppress(ReadException):
             self.power_meter_online = (await self.client.get(rn.METER_STATUS)).value == rv.MeterStatus.NORMAL
@@ -196,24 +165,15 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
             return {}
         return {name: result.value if isinstance(result.value, int) else None for name, result in results.items()}
 
-    async def _read_feature_mask(self, register_name: rn.RegisterName) -> int | None:
-        """Read a feature mask register, returning None if unsupported or invalid."""
-        try:
-            result = await self.client.get(register_name)
-        except ReadException:
-            _LOGGER.debug("Feature mask %s not supported by device %d", register_name, self.client.unit_id)
-            return None
-        return result.value if isinstance(result.value, int) else None
+    def _mask(self, register_name: rn.RegisterName) -> int | None:
+        """Return the cached feature mask value for a register, or None if unavailable."""
+        masks: dict[rn.RegisterName, int | None] = getattr(self, "_feature_masks", {})
+        return masks.get(register_name)
 
-    async def _get_feature_mask(
-        self,
-        register_name: rn.RegisterName,
-        masks: Mapping[rn.RegisterName, int | None] | None,
-    ) -> int | None:
-        """Return a pre-fetched feature mask when available, otherwise read it individually."""
-        if masks is not None:
-            return masks.get(register_name)
-        return await self._read_feature_mask(register_name)
+    def _has_mask_bit(self, register_name: rn.RegisterName, flag: int) -> bool:
+        """Return True if the cached feature mask is present and has `flag` set."""
+        mask = self._mask(register_name)
+        return mask is not None and bool(mask & flag)
 
     async def _is_register_readable(self, register_name: rn.RegisterName) -> bool:
         """Probe whether a register can be read and returns a valid value."""
@@ -229,116 +189,137 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
             return False
         return result.value is not None
 
-    async def _populate_battery_feature_support(
-        self,
-        feature_mask_3: rv.FeatureMask3,
-        masks: Mapping[rn.RegisterName, int | None] | None = None,
-    ) -> None:
-        """Check battery-related feature masks to determine supported capabilities."""
-        if self.battery_type == rv.StorageProductModel.NONE:
-            return
+    @property
+    def _has_battery(self) -> bool:
+        return self.battery_type != rv.StorageProductModel.NONE
 
-        has_luna2000 = rv.StorageProductModel.HUAWEI_LUNA2000 in (
-            self.battery_1_type,
-            self.battery_2_type,
+    @property
+    def _has_luna2000(self) -> bool:
+        return rv.StorageProductModel.HUAWEI_LUNA2000 in (self.battery_1_type, self.battery_2_type)
+
+    @cached_property
+    def supports_active_power_fail_safe(self) -> bool:
+        """Whether the inverter supports active power fail-safe derating."""
+        return self._has_mask_bit(rn.FEATURE_MASK_3, rv.FeatureMask3.COMMUNICATION_FAIL_ACTIVE_POWER_DERATING)
+
+    @cached_property
+    def supports_active_power_limitation_mode(self) -> bool:
+        """Whether the inverter supports active power limitation mode."""
+        return self.supports_active_power_fail_safe
+
+    @cached_property
+    def supports_capacity_control(self) -> bool:
+        """Whether the inverter supports battery capacity control."""
+        return (
+            self._has_battery
+            and self._parent_controller is None
+            and self._has_mask_bit(rn.FEATURE_MASK_3, rv.FeatureMask3.CAPACITY_CONTROL)
         )
 
-        if self._parent_controller is None:
-            self.supports_capacity_control = bool(feature_mask_3 & rv.FeatureMask3.CAPACITY_CONTROL)
-            self.supports_dongle_charge_power_limit = bool(
-                feature_mask_3 & rv.FeatureMask3.SECONDARY_GRID_TIED_CHARGE_POWER_LIMIT
-            )
-
-            feature_mask_2 = await self._get_feature_mask(rn.FEATURE_MASK_2, masks)
-            feature_mask_30306 = await self._get_feature_mask(rn.FEATURE_MASK_30306, masks)
-
-            self.supports_charge_from_grid_power = feature_mask_2 is not None and bool(
-                feature_mask_2 & rv.FeatureMask2.BATTERY_CHARGE_DISCHARGE_LIMITS
-            )
-            self.supports_discharge_power_adjustment = (
-                self.supports_charge_from_grid_power
-                and feature_mask_30306 is not None
-                and bool(feature_mask_30306 & rv.FeatureMask30306.DISCHARGE_POWER_ADJUSTMENT)
-            )
-            self.supports_recharge = (
-                has_luna2000
-                and feature_mask_30306 is not None
-                and bool(feature_mask_30306 & rv.FeatureMask30306.BATTERY_RECHARGE)
-            )
-
-            feature_mask_30343 = await self._get_feature_mask(rn.FEATURE_MASK_30343, masks) if has_luna2000 else None
-            self.supports_tou_discharge_to_grid_and_load = feature_mask_30343 is not None and bool(
-                feature_mask_30343 & rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD
-            )
-
-        feature_mask_30283 = await self._get_feature_mask(rn.FEATURE_MASK_30283, masks)
-        self.supports_third_party_control = feature_mask_30283 is not None and bool(
-            feature_mask_30283 & rv.FeatureMask30283.THIRD_PARTY_CONTROL
+    @cached_property
+    def supports_dongle_charge_power_limit(self) -> bool:
+        """Whether the inverter supports secondary grid-tied charge power limit."""
+        return (
+            self._has_battery
+            and self._parent_controller is None
+            and self._has_mask_bit(rn.FEATURE_MASK_3, rv.FeatureMask3.SECONDARY_GRID_TIED_CHARGE_POWER_LIMIT)
         )
 
-        # Some setups advertise 30342 bit 4 yet reject 47842 reads (e.g. IllegalDataValueError).
-        feature_mask_30342 = await self._get_feature_mask(rn.FEATURE_MASK_30342, masks)
-        self.supports_ess_low_power = (
-            feature_mask_30342 is not None
-            and bool(feature_mask_30342 & rv.FeatureMask30342.ESS_LOW_POWER)
-            and await self._is_register_readable(rn.STORAGE_ESS_LOW_POWER)
+    @cached_property
+    def supports_charge_from_grid_power(self) -> bool:
+        """Whether the inverter supports charge-from-grid power limits."""
+        return (
+            self._has_battery
+            and self._parent_controller is None
+            and self._has_mask_bit(rn.FEATURE_MASK_2, rv.FeatureMask2.BATTERY_CHARGE_DISCHARGE_LIMITS)
         )
 
-    async def _populate_backup_support(
-        self,
-        masks: Mapping[rn.RegisterName, int | None] | None = None,
-    ) -> None:
-        """Check the feature masks that gate the off-grid switch and the backup voltage."""
-        feature_mask_30308 = await self._get_feature_mask(rn.FEATURE_MASK_30308, masks)
-        supports_backup_off_grid = feature_mask_30308 is not None and bool(
-            feature_mask_30308 & rv.FeatureMask30308.BACKUP_OFF_GRID_SWITCHING
+    @cached_property
+    def supports_discharge_power_adjustment(self) -> bool:
+        """Whether the inverter supports discharge power adjustment."""
+        return self.supports_charge_from_grid_power and self._has_mask_bit(
+            rn.FEATURE_MASK_30306, rv.FeatureMask30306.DISCHARGE_POWER_ADJUSTMENT
         )
 
-        # Off-grid mode (42045) is gated by 30308 bit 10 alone, like in the app; the off-grid switch also needs 30316.
-        self.supports_off_grid_mode = supports_backup_off_grid
+    @cached_property
+    def supports_recharge(self) -> bool:
+        """Whether the inverter supports the maintenance storage recharge feature.
 
-        # The FusionSolar app only offers "Switch to off-grid" (47604) when bit 1 of 30316 is set as well. An inverter
-        # behind an EMMA with a SmartGuard has it cleared, and writing 47604 there has no effect: the SmartGuard
-        # switches the backup loads.
-        feature_mask_30316 = (
-            await self._get_feature_mask(rn.FEATURE_MASK_30316, masks) if supports_backup_off_grid else None
-        )
-        self.supports_off_grid_switch = feature_mask_30316 is not None and bool(
-            feature_mask_30316 & rv.FeatureMask30316.GRID_TIED_OFF_GRID_SWITCHING
-        )
-
-        feature_mask_30320 = await self._get_feature_mask(rn.FEATURE_MASK_30320, masks)
-        self.supports_backup_voltage = (
-            supports_backup_off_grid
-            and feature_mask_30320 is not None
-            and bool(feature_mask_30320 & rv.FeatureMask30320.VOLTAGE_IN_INDEPENDENT_OPERATION)
+        In FusionSolar app: Maintenance > Battery maintenance > Forced charge and discharge.
+        Working mode = Recharge (or Maintenance charge).
+        Combine registers: set STORAGE_RECHARGE_TARGET_SOC (47783) between 40% - 60%,
+        then write 1 to STORAGE_RECHARGE_SIGNAL (47780) to start charging.
+        """
+        return (
+            self._has_battery
+            and self._parent_controller is None
+            and self._has_luna2000
+            and self._has_mask_bit(rn.FEATURE_MASK_30306, rv.FeatureMask30306.BATTERY_RECHARGE)
         )
 
-    async def _populate_parameters_held_by_energy_manager(
-        self,
-        masks: Mapping[rn.RegisterName, int | None] | None = None,
-    ) -> None:
-        """Read which settings an energy manager holds (30298), only in force while bit 12 of 30341 is set."""
-        feature_mask_30341 = await self._get_feature_mask(rn.FEATURE_MASK_30341, masks)
-        if feature_mask_30341 is None or not feature_mask_30341 & rv.FeatureMask30341.PARAMETER_LOCK:
-            return
-
-        parameter_lock_flags = await self._get_feature_mask(rn.PARAMETER_LOCK_FLAGS, masks)
-        if parameter_lock_flags is not None:
-            self.parameters_held_by_energy_manager = rv.ParameterLockFlags(parameter_lock_flags)
-
-    async def _populate_protection_support(
-        self,
-        masks: Mapping[rn.RegisterName, int | None] | None = None,
-    ) -> None:
-        """Check the feature masks that gate the AFCI and insulation resistance settings, like the FusionSolar app."""
-        feature_mask_30309 = await self._get_feature_mask(rn.FEATURE_MASK_30309, masks)
-        self.supports_afci = feature_mask_30309 is not None and bool(feature_mask_30309 & rv.FeatureMask30309.AFCI)
-
-        feature_mask_30310 = await self._get_feature_mask(rn.FEATURE_MASK_30310, masks)
-        self.supports_insulation_threshold = feature_mask_30310 is not None and bool(
-            feature_mask_30310 & rv.FeatureMask30310.INSULATION_RESISTANCE_THRESHOLD
+    @cached_property
+    def supports_tou_discharge_to_grid_and_load(self) -> bool:
+        """Whether the inverter supports TOU discharge-to-grid-and-load mode."""
+        return (
+            self._has_battery
+            and self._parent_controller is None
+            and self._has_luna2000
+            and self._has_mask_bit(rn.FEATURE_MASK_30343, rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD)
         )
+
+    @cached_property
+    def supports_third_party_control(self) -> bool:
+        """Whether the inverter supports third-party battery control."""
+        return self._has_battery and self._has_mask_bit(rn.FEATURE_MASK_30283, rv.FeatureMask30283.THIRD_PARTY_CONTROL)
+
+    @cached_property
+    def supports_ess_low_power(self) -> bool:
+        """Whether the inverter supports ESS low power mode."""
+        return (
+            self._has_battery
+            and self._has_mask_bit(rn.FEATURE_MASK_30342, rv.FeatureMask30342.ESS_LOW_POWER)
+            and self._ess_low_power_readable
+        )
+
+    @cached_property
+    def supports_off_grid_mode(self) -> bool:
+        """Whether the inverter supports off-grid mode (42045)."""
+        return self._has_mask_bit(rn.FEATURE_MASK_30308, rv.FeatureMask30308.BACKUP_OFF_GRID_SWITCHING)
+
+    @cached_property
+    def supports_off_grid_switch(self) -> bool:
+        """Whether the inverter supports switching to off-grid (47604)."""
+        return self.supports_off_grid_mode and self._has_mask_bit(
+            rn.FEATURE_MASK_30316, rv.FeatureMask30316.GRID_TIED_OFF_GRID_SWITCHING
+        )
+
+    @cached_property
+    def supports_backup_voltage(self) -> bool:
+        """Whether the inverter supports configuring independent-operation backup voltage."""
+        return self.supports_off_grid_mode and self._has_mask_bit(
+            rn.FEATURE_MASK_30320, rv.FeatureMask30320.VOLTAGE_IN_INDEPENDENT_OPERATION
+        )
+
+    @cached_property
+    def supports_afci(self) -> bool:
+        """Whether the inverter supports AFCI settings."""
+        return self._has_mask_bit(rn.FEATURE_MASK_30309, rv.FeatureMask30309.AFCI)
+
+    @cached_property
+    def supports_insulation_threshold(self) -> bool:
+        """Whether the inverter supports insulation resistance threshold settings."""
+        return self._has_mask_bit(rn.FEATURE_MASK_30310, rv.FeatureMask30310.INSULATION_RESISTANCE_THRESHOLD)
+
+    @cached_property
+    def parameters_held_by_energy_manager(self) -> rv.ParameterLockFlags:
+        """Inverter settings an energy manager (EMMA) holds. The FusionSolar app shows them read-only.
+
+        Read once during setup (30341 bit 12, then 30298); reload the device to pick up a change.
+        """
+        if not self._has_mask_bit(rn.FEATURE_MASK_30341, rv.FeatureMask30341.PARAMETER_LOCK):
+            return rv.ParameterLockFlags(0)
+        flags = self._mask(rn.PARAMETER_LOCK_FLAGS)
+        return rv.ParameterLockFlags(flags) if flags is not None else rv.ParameterLockFlags(0)
 
     def _update_matched_timezone(self) -> None:
         if self._time_zone is None:

@@ -527,37 +527,37 @@ async def test_populate_feature_support_bundles_feature_masks(
     assert single_calls == [rn.METER_STATUS, rn.DAYLIGHT_SAVING_TIME, rn.TIME_ZONE]
 
 
+@pytest.mark.parametrize(
+    ("feature_mask_2", "feature_mask_30306", "expected_flags"),
+    [
+        (rv.FeatureMask2.BATTERY_CHARGE_DISCHARGE_LIMITS, rv.FeatureMask30306(0), (True, False, False)),
+        (
+            rv.FeatureMask2(0),
+            rv.FeatureMask30306.BATTERY_RECHARGE | rv.FeatureMask30306.DISCHARGE_POWER_ADJUSTMENT,
+            (False, False, True),
+        ),
+    ],
+)
 async def test_discharge_power_adjustment_requires_both_masks(
     sun2000_device: SUN2000Device,
     monkeypatch: pytest.MonkeyPatch,
+    feature_mask_2: rv.FeatureMask2,
+    feature_mask_30306: rv.FeatureMask30306,
+    expected_flags: tuple[bool, bool, bool],
 ) -> None:
     """Discharge power adjustment requires both FEATURE_MASK_2 bit 28 and FEATURE_MASK_30306 bit 15."""
     await _populate_with_mocked_responses(
         sun2000_device,
         monkeypatch,
         {
-            rn.FEATURE_MASK_2: Result(rv.FeatureMask2.BATTERY_CHARGE_DISCHARGE_LIMITS, None),
-            rn.FEATURE_MASK_30306: Result(rv.FeatureMask30306(0), None),
+            rn.FEATURE_MASK_2: Result(feature_mask_2, None),
+            rn.FEATURE_MASK_30306: Result(feature_mask_30306, None),
         },
     )
-    assert sun2000_device.supports_charge_from_grid_power is True
-    assert sun2000_device.supports_discharge_power_adjustment is False
-    assert sun2000_device.supports_recharge is False
-
-    await _populate_with_mocked_responses(
-        sun2000_device,
-        monkeypatch,
-        {
-            rn.FEATURE_MASK_2: Result(rv.FeatureMask2(0), None),
-            rn.FEATURE_MASK_30306: Result(
-                rv.FeatureMask30306.BATTERY_RECHARGE | rv.FeatureMask30306.DISCHARGE_POWER_ADJUSTMENT,
-                None,
-            ),
-        },
-    )
-    assert sun2000_device.supports_charge_from_grid_power is False
-    assert sun2000_device.supports_discharge_power_adjustment is False
-    assert sun2000_device.supports_recharge is True
+    expected_charge, expected_discharge, expected_recharge = expected_flags
+    assert sun2000_device.supports_charge_from_grid_power is expected_charge
+    assert sun2000_device.supports_discharge_power_adjustment is expected_discharge
+    assert sun2000_device.supports_recharge is expected_recharge
 
 
 async def test_recharge_supported_on_battery_2_luna2000(
