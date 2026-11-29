@@ -1792,6 +1792,8 @@ class EmmaFeatureMask30122(IntFlag):
     """Management system and Modbus TCP settings (Groups 70072, 70081)."""
     RESTORE_DEFAULTS = 1 << 16
     """Restore defaults option (Register 40512)."""
+    OFF_GRID_BACKUP_TIME = 1 << 17
+    """Estimated off-grid backup time (Register 30406)."""
     FEED_THRESHOLD_CROSSING_PROTECTION = 1 << 19
     """Feed threshold crossing protection (Group 70074; registers 40111-40114)."""
     THREE_PHASE_UNBALANCE_CONTROL = 1 << 20
@@ -2237,3 +2239,9 @@ class FeatureMask30310(IntFlag):
 
     INSULATION_RESISTANCE_THRESHOLD = 1 << 0
     """Insulation resistance protection threshold (42097)."""
+    
+class EmmaClockSource(_IntEnumWithPrettyString):
+    """Where the EMMA takes its time from (register 40489)."""
+
+    NTP = 0
+    MANAGEMENT_SYSTEM = 1
