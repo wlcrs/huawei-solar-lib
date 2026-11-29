@@ -153,13 +153,28 @@ class LoginPDU(BaseSubFunctionClientPDU[bool]):
 register_pdu_class(LoginPDU)
 
 
+# The customised data of a start response holds 4 reserved bytes, then (tag u8, length u8, value) TLVs
+# (FusionSolar ModbusDownloadFile.procTag).
+START_UPLOAD_RESERVED_LENGTH = 4
+START_UPLOAD_TAG_FRAME_LENGTH = 0x60
+START_UPLOAD_TAG_PREPARE_PROGRESS = 0x62
+FILE_PREPARED_PROGRESS = 100
+
+
 @dataclass(frozen=True, slots=True)
 class StartFileUpload:
     """Contents of StartFileUpload response."""
 
     file_length: int
     data_frame_length: int
-    customised_data: bytes
+    prepare_progress: int | None
+    frame_length_override: int | None
+    unknown_tlvs: dict[int, bytes] = field(default_factory=dict)
+
+    @property
+    def is_preparing(self) -> bool:
+        """Return True when the device is still preparing the file: its length is not valid yet."""
+        return self.prepare_progress is not None and self.prepare_progress < FILE_PREPARED_PROGRESS
 
 
 @dataclass(frozen=True)
@@ -171,6 +186,31 @@ class StartFileUploadPDU(BaseSubFunctionClientPDU[StartFileUpload]):
 
     file_type: int
     customised_data: bytes = field(default_factory=bytes)
+
+    @staticmethod
+    def _parse_start_upload_customised_data(data: bytes) -> tuple[int | None, int | None, dict[int, bytes]]:
+        """Extract known values and retain unknown TLVs after the four reserved bytes."""
+        prepare_progress = None
+        frame_length_override = None
+        unknown_tlvs = {}
+        offset = START_UPLOAD_RESERVED_LENGTH
+        while offset + 2 <= len(data):
+            tag, length = data[offset], data[offset + 1]
+            offset += 2
+            value = data[offset : offset + length]
+            if offset + length > len(data):
+                _LOGGER.debug("Truncated TLV %#04x in start response: %s", tag, data.hex(" "))
+
+            if tag == START_UPLOAD_TAG_PREPARE_PROGRESS:
+                prepare_progress = value[0] if value else None
+            elif tag == START_UPLOAD_TAG_FRAME_LENGTH:
+                frame_length_override = int.from_bytes(value[:4]) if value else None
+            else:
+                unknown_tlvs[tag] = value
+
+            offset += length
+
+        return prepare_progress, frame_length_override, unknown_tlvs
 
     def encode_request(self) -> bytes:
         """Encode request."""
@@ -211,10 +251,15 @@ class StartFileUploadPDU(BaseSubFunctionClientPDU[StartFileUpload]):
             msg = f"Invalid file type: expected {self.file_type:02x}, received {file_type:02x}"
             raise ValueError(msg)
 
+        prepare_progress, frame_length_override, unknown_tlvs = self._parse_start_upload_customised_data(
+            customised_data,
+        )
         return StartFileUpload(
             file_length=file_length,
             data_frame_length=data_frame_length,
-            customised_data=customised_data,
+            prepare_progress=prepare_progress,
+            frame_length_override=frame_length_override,
+            unknown_tlvs=unknown_tlvs,
         )
 
 
