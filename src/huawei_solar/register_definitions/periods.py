@@ -150,6 +150,7 @@ class LG_RESU_TimeOfUseRegisters(RegisterDefinition[list[LG_RESU_TimeOfUsePeriod
 
 
 HUAWEI_LUNA2000_TOU_PERIODS = 14
+DAYS_PER_WEEK = 7
 
 
 class HUAWEI_LUNA2000_TimeOfUseRegisters(RegisterDefinition[list[HUAWEI_LUNA2000_TimeOfUsePeriod]]):
@@ -195,7 +196,7 @@ class HUAWEI_LUNA2000_TimeOfUseRegisters(RegisterDefinition[list[HUAWEI_LUNA2000
         periods = []
         for idx in range(number_of_periods):
             start_time, end_time, charge, week_mask = values[1 + idx * 4 : 1 + ((idx + 1) * 4)]
-            if start_time == end_time or week_mask == 0:
+            if start_time == end_time or (week_mask & 0x7F) == 0:
                 # like the app: such an entry is not an active period
                 _LOGGER.debug(
                     "Skipping inactive TOU period %d (start=%d, end=%d, week_mask=%#x)",
@@ -228,34 +229,42 @@ class HUAWEI_LUNA2000_TimeOfUseRegisters(RegisterDefinition[list[HUAWEI_LUNA2000
             msg = f"Too many TOU periods: got {len(data)}, maximum is {HUAWEI_LUNA2000_TOU_PERIODS}"
             raise TimeOfUsePeriodsException(msg)
 
-        # Sanity check of each period individually
         for tou_period in data:
-            if not isinstance(tou_period, HUAWEI_LUNA2000_TimeOfUsePeriod):
-                msg = "TOU period is of an unexpected type"
-                raise TimeOfUsePeriodsException(msg)
-            if tou_period.start_time < 0 or tou_period.end_time < 0:
-                msg = "TOU period is invalid (Below zero)"
-                raise TimeOfUsePeriodsException(msg)
-            if tou_period.start_time > 24 * 60 or tou_period.end_time > 24 * 60:
-                msg = "TOU period is invalid (Spans over more than one day)"
-                raise TimeOfUsePeriodsException(
-                    msg,
-                )
-            if tou_period.start_time == 24 * 60:
-                # the app offers 24:00 only as an end time
-                msg = "TOU period is invalid (start-time is 24:00)"
-                raise TimeOfUsePeriodsException(msg)
-            if tou_period.start_time == tou_period.end_time:
-                msg = "TOU period is invalid (start-time equals end-time)"
-                raise TimeOfUsePeriodsException(msg)
-            if tou_period.charge_flag not in tuple(ChargeFlag):
-                msg = f"TOU period has an unknown charge flag {tou_period.charge_flag}"
-                raise TimeOfUsePeriodsException(msg)
-            if tou_period.charge_flag == ChargeFlag.DISCHARGE_TO_GRID_AND_LOAD and not self._allow_discharge_to_grid:
-                msg = "Discharge to grid and load is unsupported for this TOU register"
-                raise TimeOfUsePeriodsException(msg)
+            self._validate_period(tou_period)
 
         self._validate_no_overlap(data)
+
+    def _validate_period(self, tou_period: HUAWEI_LUNA2000_TimeOfUsePeriod) -> None:
+        if not isinstance(tou_period, HUAWEI_LUNA2000_TimeOfUsePeriod):
+            msg = "TOU period is of an unexpected type"
+            raise TimeOfUsePeriodsException(msg)
+        if tou_period.start_time < 0 or tou_period.end_time < 0:
+            msg = "TOU period is invalid (Below zero)"
+            raise TimeOfUsePeriodsException(msg)
+        if tou_period.start_time > 24 * 60 or tou_period.end_time > 24 * 60:
+            msg = "TOU period is invalid (Spans over more than one day)"
+            raise TimeOfUsePeriodsException(
+                msg,
+            )
+        if tou_period.start_time == 24 * 60:
+            # the app offers 24:00 only as an end time
+            msg = "TOU period is invalid (start-time is 24:00)"
+            raise TimeOfUsePeriodsException(msg)
+        if tou_period.start_time == tou_period.end_time:
+            msg = "TOU period is invalid (start-time equals end-time)"
+            raise TimeOfUsePeriodsException(msg)
+        if isinstance(tou_period.charge_flag, bool) or tou_period.charge_flag not in tuple(ChargeFlag):
+            msg = f"TOU period has an unknown charge flag {tou_period.charge_flag}"
+            raise TimeOfUsePeriodsException(msg)
+        if tou_period.charge_flag == ChargeFlag.DISCHARGE_TO_GRID_AND_LOAD and not self._allow_discharge_to_grid:
+            msg = "Discharge to grid and load is unsupported for this TOU register"
+            raise TimeOfUsePeriodsException(msg)
+        if len(tou_period.days_effective) != DAYS_PER_WEEK:
+            msg = f"TOU period must have {DAYS_PER_WEEK} days_effective entries, got {len(tou_period.days_effective)}"
+            raise TimeOfUsePeriodsException(msg)
+        if not any(tou_period.days_effective):
+            msg = "TOU period must be effective on at least one day"
+            raise TimeOfUsePeriodsException(msg)
 
     @staticmethod
     def _validate_no_overlap(data: list[HUAWEI_LUNA2000_TimeOfUsePeriod]) -> None:
@@ -287,16 +296,6 @@ class HUAWEI_LUNA2000_TimeOfUseRegisters(RegisterDefinition[list[HUAWEI_LUNA2000
         self._validate(data)
 
         values = [len(data)]
-
-        def _days_effective_builder(days_tuple: tuple[bool, bool, bool, bool, bool, bool, bool]) -> int:
-            result = 0
-            mask = 0x1
-            for i in range(7):
-                if days_tuple[i]:
-                    result += mask
-                mask = mask << 1
-
-            return result
 
         for period in data:
             values.extend(
