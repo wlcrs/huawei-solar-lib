@@ -2227,6 +2227,13 @@ class SmartLoadOffGridMode(IntEnum):
     """The load is supplied by the battery between the stop and resume SOC."""
 
 
+class ChargerFeatureMask4(IntFlag):
+    """Charger feature mask 4 (register 40104), from the FusionSolar app. Only the bits used here are named."""
+
+    RANDOM_DELAY_AND_UNDERVOLTAGE = 1 << 2
+    """Random-delay charging (40200 / 40202) and the input undervoltage settings (40204 / 40206)."""
+
+
 class FeatureMask30309(IntFlag):
     """Feature mask flags (register 30309), from the FusionSolar app. Only the bits used here are named."""
 
