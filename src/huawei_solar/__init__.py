@@ -1,5 +1,6 @@
 """Interact with Huawei inverters over Modbus."""
 
+from .alarms import HUAWEI_FILE_ALARM_CODES, ActiveAlarm, AlarmLevel, HistoryAlarm
 from .device import (
     EMMADevice,
     HuaweiSolarDevice,
@@ -30,10 +31,7 @@ from .exceptions import (
     WriteException,
 )
 from .files import (
-    ActiveAlarm,
     ActiveAlarmsDataFile,
-    AlarmLevel,
-    HistoryAlarm,
     HistoryAlarmsDataFile,
     InverterPerformanceDataFile,
     OptimizerHistoryRealTimeDataUnit,
@@ -51,6 +49,7 @@ from .register_values import HUAWEI_ALARM_CODES, Alarm
 
 __all__ = [
     "HUAWEI_ALARM_CODES",
+    "HUAWEI_FILE_ALARM_CODES",
     "ActiveAlarm",
     "ActiveAlarmsDataFile",
     "Alarm",

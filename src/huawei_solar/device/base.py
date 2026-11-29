@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Self
 
 from huawei_solar import register_names as rn
+from huawei_solar.alarms import ActiveAlarm, HistoryAlarm
 from huawei_solar.const import MAX_BATCHED_REGISTERS_COUNT, MAX_BATCHED_REGISTERS_GAP
 from huawei_solar.exceptions import (
     FileNotReadyError,
@@ -18,9 +19,7 @@ from huawei_solar.exceptions import (
     WriteException,
 )
 from huawei_solar.files import (
-    ActiveAlarm,
     ActiveAlarmsDataFile,
-    HistoryAlarm,
     HistoryAlarmsDataFile,
     InverterPerformanceDataFile,
     PerformanceDataPoint,

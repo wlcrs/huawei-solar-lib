@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
+from huawei_solar.alarms import ActiveAlarm, AlarmLevel, HistoryAlarm
 from huawei_solar.exceptions import DecodeError
 from huawei_solar.register_definitions.string import bytes_to_string
-from huawei_solar.register_values import HUAWEI_ALARM_CODES, Alarm, _IntEnumWithPrettyString
+from huawei_solar.register_values import _IntEnumWithPrettyString
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -412,24 +413,6 @@ class OptimizerSystemInformationDataFile:
             raise DecodeError(msg) from err
 
 
-class AlarmLevel(_IntEnumWithPrettyString):
-    """Alarm severity: control word bits 0-1, same scale as the FusionSolar alarm catalogue.
-
-    A lower value is more severe: compare `severity` rather than the enum values to rank alarms. (Releases 3.0.8 to
-    3.2.4 had this enum reversed: PROMPT=0, WARNING=1, MAJOR=2, CRITICAL=3.)
-    """
-
-    CRITICAL = 0
-    MAJOR = 1
-    MINOR = 2
-    WARNING = 3
-
-    @property
-    def severity(self) -> int:
-        """Return a rank that grows with severity: 4 for Critical down to 1 for Warning."""
-        return len(AlarmLevel) - self.value
-
-
 # Alarm ids of the LUNA2000 battery rack controller (BCU): their reason field packs the reason id with the
 # battery pack slot and the cabinet number.
 _BCU_ALARM_IDS = range(3000, 4000)
@@ -469,56 +452,6 @@ def _decode_reason(alarm_id: int, control_word: int, raw: bytes, *, hems_layout:
         return _AlarmReason(raw[0] if topn else raw[1], topn=topn, location=False, slot=None, cabinet=None)
 
     return _AlarmReason(word & 0x3F, topn=topn, location=location, slot=(word >> 6) & 0x3F, cabinet=(word >> 12) & 0x0F)
-
-
-@dataclass(frozen=True, slots=True)
-class ActiveAlarm:
-    """Active Alarm entry.
-
-    Attributes:
-        serial_no: Monotonically increasing unique sequence ID assigned by device firmware.
-        equip_id: Logical address of the reporting device (its Modbus unit behind an EMMA).
-        alarm_id: Huawei alarm identifier code (maps to device alarm catalog, e.g. 2001, 2062).
-        occur_time: Timestamp when the alarm condition was initially triggered.
-        alarm_param: Auxiliary fault parameter (signed; e.g. faulty PV string index, phase, or measured value).
-        control_word: Raw 16-bit control word: severity level (bits 0-1) and the TopN/Location flags.
-        reason_id: Cause / sub-cause code specifying the precise failure mode.
-        topn: The control word marks this as a "TopN" alarm.
-        location: The control word marks this as a "Location" alarm, with a slot and cabinet number.
-        slot: Battery pack slot number (Location alarms and LUNA2000 BCU alarms 3000-3999), otherwise None.
-        cabinet: Cabinet number (Location alarms and LUNA2000 BCU alarms 3000-3999), otherwise None.
-        reason_raw: The two raw bytes of the reason field, as a big-endian number (for debugging).
-
-    """
-
-    serial_no: int
-    equip_id: int
-    alarm_id: int
-    occur_time: datetime
-    alarm_param: int
-    control_word: int
-    reason_id: int
-    topn: bool = False
-    location: bool = False
-    slot: int | None = None
-    cabinet: int | None = None
-    reason_raw: int = 0
-
-    @property
-    def level(self) -> AlarmLevel:
-        """Alarm severity level from the control word (bits 0-1)."""
-        return AlarmLevel(self.control_word & 0b11)
-
-    @property
-    def alarm_info(self) -> Alarm | None:
-        """Look up full Alarm metadata from master alarm catalog."""
-        return HUAWEI_ALARM_CODES.get(self.alarm_id)
-
-    @property
-    def name(self) -> str:
-        """Return alarm name or fallback to Alarm ID."""
-        info = self.alarm_info
-        return info.name if info else f"Unknown Alarm {self.alarm_id}"
 
 
 class ActiveAlarmsDataFile:
@@ -591,58 +524,6 @@ def _iter_alarm_records(record_struct: str, file_data: bytes, kind: str) -> Iter
         )
     for index in range(record_count):
         yield struct.unpack_from(record_struct, file_data, index * record_size)
-
-
-@dataclass(frozen=True, slots=True)
-class HistoryAlarm:
-    """Historical Alarm entry.
-
-    Attributes:
-        serial_no: Monotonically increasing unique sequence ID assigned by device firmware.
-        equip_id: Logical address of the reporting device (its Modbus unit behind an EMMA).
-        alarm_id: Huawei alarm identifier code (maps to device alarm catalog, e.g. 2001, 2062).
-        occur_time: Timestamp when the alarm condition was initially triggered.
-        recover_time: Timestamp when the alarm condition cleared or recovered.
-        alarm_param: Auxiliary fault parameter (signed; e.g. faulty PV string index, phase, or measured value).
-        control_word: Raw 16-bit control word: severity level (bits 0-1) and the TopN/Location flags.
-        reason_id: Cause / sub-cause code specifying the precise failure mode.
-        topn: The control word marks this as a "TopN" alarm.
-        location: The control word marks this as a "Location" alarm, with a slot and cabinet number.
-        slot: Battery pack slot number (Location alarms and LUNA2000 BCU alarms 3000-3999), otherwise None.
-        cabinet: Cabinet number (Location alarms and LUNA2000 BCU alarms 3000-3999), otherwise None.
-        reason_raw: The two raw bytes of the reason field, as a big-endian number (for debugging).
-
-    """
-
-    serial_no: int
-    equip_id: int
-    alarm_id: int
-    occur_time: datetime
-    recover_time: datetime
-    alarm_param: int
-    control_word: int
-    reason_id: int
-    topn: bool = False
-    location: bool = False
-    slot: int | None = None
-    cabinet: int | None = None
-    reason_raw: int = 0
-
-    @property
-    def level(self) -> AlarmLevel:
-        """Alarm severity level from the control word (bits 0-1)."""
-        return AlarmLevel(self.control_word & 0b11)
-
-    @property
-    def alarm_info(self) -> Alarm | None:
-        """Look up full Alarm metadata from master alarm catalog."""
-        return HUAWEI_ALARM_CODES.get(self.alarm_id)
-
-    @property
-    def name(self) -> str:
-        """Return alarm name or fallback to Alarm ID."""
-        info = self.alarm_info
-        return info.name if info else f"Unknown Alarm {self.alarm_id}"
 
 
 class HistoryAlarmsDataFile:
@@ -851,3 +732,24 @@ class InverterPerformanceDataFile:
         # Format: Tag 0x30, Length 12, SubId 0, Type 0, RequestType, StartTime, EndTime, 0xFF
         req_type_val = int(request_type)
         return struct.pack(">BBHBBIIB", 0x30, 12, 0, 0, req_type_val, start_time, end_time, 0xFF)
+
+
+__all__ = [
+    "INVALID_OPTIMIZER_POSITION",
+    "OPTIMIZER_ALARM_CODES",
+    "ActiveAlarm",
+    "ActiveAlarmsDataFile",
+    "AlarmLevel",
+    "HistoryAlarm",
+    "HistoryAlarmsDataFile",
+    "InverterPerformanceDataFile",
+    "OptimizerHistoryRealTimeDataUnit",
+    "OptimizerOnlineStatus",
+    "OptimizerRealTimeData",
+    "OptimizerRealTimeDataFile",
+    "OptimizerRunningStatus",
+    "OptimizerSystemInformation",
+    "OptimizerSystemInformationDataFile",
+    "PerformanceDataPoint",
+    "PerformanceRequestType",
+]
