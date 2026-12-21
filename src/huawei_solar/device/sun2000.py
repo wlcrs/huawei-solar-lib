@@ -22,6 +22,7 @@ from huawei_solar.register_definitions import Result, TimestampRegister
 from huawei_solar.registers import METER_REGISTERS, REGISTERS
 
 from .base import HuaweiSolarDeviceWithLogin
+from .emma import EMMADevice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -185,8 +186,12 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
 
     @cached_property
     def supports_active_power_limitation_mode(self) -> bool:
-        """Whether the inverter supports active power limitation mode."""
-        return self.supports_active_power_fail_safe
+        """Whether the inverter supports active power limitation mode (47419).
+
+        Inverters behind an EMMA can advertise 30215 bit 6 yet reject 47419 reads (IllegalDataValueError),
+        cfr. https://github.com/wlcrs/huawei_solar/issues/1519. The EMMA has its own limitation mode (40101).
+        """
+        return self.supports_active_power_fail_safe and not isinstance(self._parent_controller, EMMADevice)
 
     @cached_property
     def supports_capacity_control(self) -> bool:
