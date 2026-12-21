@@ -14,7 +14,7 @@ from huawei_solar.register_values import StorageProductModel
 from huawei_solar.registers import REGISTERS
 
 from huawei_solar import register_names as rn
-from huawei_solar.device import EMMADevice, SUN2000Device
+from huawei_solar.device import EMMADevice, SmartLoggerDevice, SUN2000Device
 from huawei_solar.register_definitions import Result
 
 
@@ -496,6 +496,33 @@ async def test_battery_feature_support_lg_resu(
     assert sun2000_device.supports_charge_from_grid_power is True
     assert sun2000_device.supports_discharge_power_adjustment is True
     assert sun2000_device.supports_third_party_control is True
+
+
+@pytest.mark.parametrize(
+    ("controller_cls", "expected_limitation_mode"),
+    [
+        (EMMADevice, False),
+        # Not verified behind a SmartLogger, so the flag stays as before.
+        (SmartLoggerDevice, True),
+    ],
+)
+async def test_active_power_limitation_mode_behind_controller(
+    sun2000_device: SUN2000Device,
+    monkeypatch: pytest.MonkeyPatch,
+    controller_cls: type[EMMADevice | SmartLoggerDevice],
+    expected_limitation_mode: bool,  # noqa: FBT001
+) -> None:
+    """Behind an EMMA, 30215 bit 6 enables the fail-safe threshold (47424) but not the limitation mode (47419)."""
+    # Set the parent before populating: both flags are cached on first access.
+    sun2000_device.primary_device = controller_cls(client=sun2000_device.client, model_name="controller")
+    await _populate_with_mocked_responses(
+        sun2000_device,
+        monkeypatch,
+        {rn.FEATURE_MASK_3: Result(rv.FeatureMask3.COMMUNICATION_FAIL_ACTIVE_POWER_DERATING, None)},
+    )
+
+    assert sun2000_device.supports_active_power_fail_safe is True
+    assert sun2000_device.supports_active_power_limitation_mode is expected_limitation_mode
 
 
 async def test_populate_feature_support_bundles_feature_masks(
