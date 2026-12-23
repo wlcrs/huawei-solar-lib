@@ -1,10 +1,11 @@
 """Check if the register config is correct."""
 
 import logging
+import struct
 
 import huawei_solar.register_values as rv
 import pytest
-from huawei_solar.registers import REGISTERS
+from huawei_solar.registers import EMMA_POWER_METER_REGISTERS, EMMA_REGISTERS, REGISTERS
 
 from huawei_solar import register_names as rn
 from huawei_solar.register_definitions import Result, TargetDevice
@@ -93,3 +94,58 @@ def test_feature_mask_30343_register() -> None:
     register = REGISTERS[rn.FEATURE_MASK_30343]
     assert register.decode((1 << 5,)).value == rv.FeatureMask30343.TOU_DISCHARGE_TO_GRID_AND_LOAD
     assert register.decode((0xFFFF,)).value is None
+
+
+def test_emma_power_meter_registers_target() -> None:
+    """The EMMA external meter registers are meter registers, not EMMA (unit 0) registers."""
+    expected = {getattr(rn, name) for name in dir(rn) if name.startswith("EMMA_EXTERNAL_METER_")}
+    assert len(expected) == 19
+    assert set(EMMA_POWER_METER_REGISTERS) == expected
+
+    for name, register in EMMA_POWER_METER_REGISTERS.items():
+        assert register.target_device is TargetDevice.EMMA_METER, name
+        assert REGISTERS[name] is register, name
+        assert name not in EMMA_REGISTERS, name
+
+    assert TargetDevice.EMMA_METER in REGISTERS[rn.MODEL_NAME].target_device
+
+
+def test_no_emma_register_in_emma_meter_block() -> None:
+    """No register tagged TargetDevice.EMMA overlaps 30500-30553."""
+    block_start, block_end = 30500, 30554  # end is exclusive
+    overlapping = [
+        register.register
+        for register in REGISTERS.values()
+        if TargetDevice.EMMA in register.target_device
+        and register.register < block_end
+        and register.register + register.length > block_start
+    ]
+    assert not overlapping
+
+
+def _decode_words(name: rn.RegisterName, words: list[int]) -> Result[object]:
+    """Decode raw register words the way RegisterAwareModbusClient does."""
+    register = REGISTERS[name]
+    assert len(words) == register.length
+    values = struct.unpack(f">{register.format}", struct.pack(f">{len(words)}H", *words))
+    return register.decode(values)
+
+
+@pytest.mark.parametrize(
+    ("name", "words", "expected"),
+    [
+        (
+            rn.EMMA_EXTERNAL_METER_RUNNING_STATUS,
+            [0],
+            Result(rv.EmmaExternalMeterRunningStatus.ONLINE, None),
+        ),
+        (rn.EMMA_EXTERNAL_METER_PHASE_A_VOLTAGE, [0, 22830], Result(228.3, "V")),
+        (rn.EMMA_EXTERNAL_METER_ACTIVE_POWER, [0, 0], Result(0, "W")),
+    ],
+)
+def test_emma_meter_values_read_on_ddsu666(name: rn.RegisterName, words: list[int], expected: Result[object]) -> None:
+    """Values read from a DDSU666-H behind an EMMA-A02 (unit 22) decode as expected."""
+    decoded = _decode_words(name, words)
+    assert type(decoded.value) is type(expected.value)
+    assert decoded.value == expected.value
+    assert decoded.unit == expected.unit

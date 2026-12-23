@@ -25,6 +25,8 @@ class TargetDevice(Flag):
     SMART_AC_GUN = auto()
     SMARTGUARD = auto()
     SMARTLOAD = auto()
+    # A power meter behind an EMMA, read on the meter's own unit ID
+    EMMA_METER = auto()
 
 
 @dataclass(frozen=True, slots=True)
