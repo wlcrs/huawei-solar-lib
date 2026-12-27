@@ -120,6 +120,10 @@ class HuaweiSolarDevice(ABC):
     def supports_device(cls, model_name: str) -> bool:
         """Check if this class support the given device."""
 
+    def is_parameter_held_by_energy_manager(self, register_name: rn.RegisterName | str) -> bool:  # noqa: ARG002
+        """Return whether an energy manager (EMMA) holds this setting read-only."""
+        return False
+
     def _handle_batch_read_error(
         self,
         _queried_register_names: list[rn.RegisterName],

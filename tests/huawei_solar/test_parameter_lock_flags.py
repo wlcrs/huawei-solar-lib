@@ -1,5 +1,6 @@
 """Tests for the inverter settings an energy manager holds (30298 + 30341 bit 12)."""
 
+from huawei_solar.device.emma import EMMADevice
 from huawei_solar.device.sun2000 import SUN2000Device
 from huawei_solar.registers import REGISTERS
 
@@ -80,3 +81,39 @@ async def test_held_parameters_empty_when_flags_unreadable(sun2000_device: SUN20
     }
 
     assert sun2000_device.parameters_held_by_energy_manager == rv.ParameterLockFlags(0)
+
+
+async def test_is_parameter_held_by_energy_manager(sun2000_device: SUN2000Device) -> None:
+    """is_parameter_held_by_energy_manager maps register names to their lock bit in 30298."""
+    sun2000_device._feature_masks = {
+        rn.FEATURE_MASK_30341: rv.FeatureMask30341(0x3023),
+        rn.PARAMETER_LOCK_FLAGS: rv.ParameterLockFlags(0x00E7),
+    }
+
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.ACTIVE_POWER_PERCENTAGE_DERATING) is True
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.ACTIVE_POWER_FIXED_VALUE_DERATING) is True
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.STORAGE_CHARGE_FROM_GRID_FUNCTION) is True
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.STORAGE_POWER_OF_CHARGE_FROM_GRID) is True
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.STORAGE_GRID_CHARGE_CUTOFF_STATE_OF_CHARGE) is True
+    # Bits not set in 0x00E7
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.STORAGE_CHARGING_CUTOFF_CAPACITY) is False
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.STORAGE_DISCHARGING_CUTOFF_CAPACITY) is False
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.REACTIVE_POWER_COMPENSATION) is False
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.POWER_FACTOR_2) is False
+    # Unrelated register and raw string input
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.ACTIVE_POWER) is False
+    assert sun2000_device.is_parameter_held_by_energy_manager("active_power_percentage_derating") is True
+
+
+async def test_is_parameter_held_by_energy_manager_when_mask_cleared_or_non_sun2000(
+    sun2000_device: SUN2000Device,
+) -> None:
+    """Cleared 30341 lock bit or non-SUN2000 devices never hold parameters."""
+    sun2000_device._feature_masks = {
+        rn.FEATURE_MASK_30341: rv.FeatureMask30341(0x2023),
+        rn.PARAMETER_LOCK_FLAGS: rv.ParameterLockFlags(0x00E7),
+    }
+    assert sun2000_device.is_parameter_held_by_energy_manager(rn.ACTIVE_POWER_PERCENTAGE_DERATING) is False
+
+    emma = EMMADevice(sun2000_device.client, "SmartHEMS")
+    assert emma.is_parameter_held_by_energy_manager(rn.ACTIVE_POWER_PERCENTAGE_DERATING) is False

@@ -26,6 +26,18 @@ from .emma import EMMADevice
 
 _LOGGER = logging.getLogger(__name__)
 
+_PARAMETER_LOCK_REGISTER_FLAGS: dict[rn.RegisterName, rv.ParameterLockFlags] = {
+    rn.ACTIVE_POWER_PERCENTAGE_DERATING: rv.ParameterLockFlags.ACTIVE_POWER_PERCENTAGE_DERATING,
+    rn.ACTIVE_POWER_FIXED_VALUE_DERATING: rv.ParameterLockFlags.ACTIVE_POWER_FIXED_VALUE_DERATING,
+    rn.REACTIVE_POWER_COMPENSATION: rv.ParameterLockFlags.REACTIVE_POWER_COMPENSATION,
+    rn.POWER_FACTOR_2: rv.ParameterLockFlags.POWER_FACTOR,
+    rn.STORAGE_CHARGE_FROM_GRID_FUNCTION: rv.ParameterLockFlags.CHARGE_FROM_GRID,
+    rn.STORAGE_POWER_OF_CHARGE_FROM_GRID: rv.ParameterLockFlags.GRID_CHARGE_MAXIMUM_POWER,
+    rn.STORAGE_GRID_CHARGE_CUTOFF_STATE_OF_CHARGE: rv.ParameterLockFlags.GRID_CHARGE_CUTOFF_SOC,
+    rn.STORAGE_CHARGING_CUTOFF_CAPACITY: rv.ParameterLockFlags.END_OF_CHARGE_SOC,
+    rn.STORAGE_DISCHARGING_CUTOFF_CAPACITY: rv.ParameterLockFlags.END_OF_DISCHARGE_SOC,
+}
+
 MAX_NUMBER_OF_PV_STRINGS = 24
 
 _FEATURE_MASK_BATCH_1: list[rn.RegisterName] = [
@@ -306,6 +318,11 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
             return rv.ParameterLockFlags(0)
         flags = self._mask(rn.PARAMETER_LOCK_FLAGS)
         return rv.ParameterLockFlags(flags) if flags is not None else rv.ParameterLockFlags(0)
+
+    def is_parameter_held_by_energy_manager(self, register_name: rn.RegisterName | str) -> bool:
+        """Return whether an energy manager (EMMA) holds this inverter setting read-only."""
+        flag = _PARAMETER_LOCK_REGISTER_FLAGS.get(rn.RegisterName(register_name))
+        return flag is not None and flag in self.parameters_held_by_energy_manager
 
     def _update_matched_timezone(self) -> None:
         if self._time_zone is None:
