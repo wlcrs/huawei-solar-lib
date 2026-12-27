@@ -211,4 +211,7 @@ class RegisterAwareModbusClient(AsyncModbusClient):
         except ModbusConnectionError as err:
             _LOGGER.exception("Connection error while writing to register %s", register)
             raise ConnectionInterruptedException(err) from err
+        except TModbusError as err:
+            msg = f"Failed to write value {values} to register {register}: {err}"
+            raise WriteException(msg) from err
         return success

@@ -10,7 +10,7 @@ from huawei_solar.exceptions import ConnectionInterruptedException, DecodeError,
 from huawei_solar.modbus_client import AsyncHuaweiSolarClient, TimeoutAwareSmartTransport
 from huawei_solar.modbus_pdu import PermissionDeniedError
 from huawei_solar.register_values import GridCode
-from tmodbus.exceptions import IllegalDataValueError, ModbusConnectionError
+from tmodbus.exceptions import IllegalDataValueError, InvalidResponseError, ModbusConnectionError
 from tmodbus.transport.async_smart import AsyncSmartTransport
 
 
@@ -362,6 +362,23 @@ async def test_set_read_only_register_raises(
 ) -> None:
     with pytest.raises(WriteException, match="Register is not writable"):
         await huawei_solar.set(register_name, value)
+
+
+async def test_set_wraps_tmodbus_error_in_write_exception(
+    huawei_solar: AsyncHuaweiSolarClient,
+) -> None:
+    """Test that TModbusError (e.g. InvalidResponseError) on write is wrapped in WriteException."""
+    with (
+        patch.object(
+            huawei_solar,
+            "write_single_register",
+            side_effect=InvalidResponseError("Expected response to match request", response_bytes=b"\x00"),
+        ),
+        pytest.raises(WriteException) as err,
+    ):
+        await huawei_solar.set(rn.ACTIVE_POWER_PERCENTAGE_DERATING, 50.0)
+
+    assert err.value.modbus_exception_code is None
 
 
 async def test_get_file_wraps_modbus_response_error(
