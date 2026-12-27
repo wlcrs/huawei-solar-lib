@@ -281,8 +281,14 @@ class HuaweiSolarDevice(ABC):
         if unknown_registers := {register_name for register_name in register_names if register_name not in REGISTERS}:
             _LOGGER.warning(
                 "Unknown register name passed to batch_update: %s",
-                ", ".join(str(rn) for rn in unknown_registers),
+                ", ".join(sorted(str(name) for name in unknown_registers)),
             )
+            register_names = [
+                register_name for register_name in register_names if register_name not in unknown_registers
+            ]
+
+        if not register_names:
+            return {}
 
         class _Register:
             name: rn.RegisterName
