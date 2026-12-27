@@ -53,13 +53,13 @@ class NumberRegister[T](RegisterDefinition[T | None]):
                 return Result(self.unit(value), None)
             except ValueError as err:
                 msg = f"Failed to decode value of register {self.register}: {err}"
-                raise DecodeError(msg) from err
+                raise DecodeError(msg, register_address=self.register) from err
         elif isinstance(self.unit, dict):
             try:
                 return Result(self.unit[value], None)
             except KeyError as err:
                 msg = f"Failed to decode value of register {self.register}: {err}"
-                raise DecodeError(msg) from err
+                raise DecodeError(msg, register_address=self.register) from err
 
         if self.gain != 1:
             value /= self.gain

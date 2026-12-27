@@ -592,3 +592,39 @@ async def test_get_time_zone(huawei_solar: AsyncHuaweiSolarClient) -> None:
     result = await huawei_solar.get(rn.TIME_ZONE)
     assert result.value == 60
     assert result.unit == "min"
+
+
+def test_decode_error_defaults() -> None:
+    """DecodeError defaults register metadata to None and stays a ReadException."""
+    err = DecodeError("plain")
+    assert isinstance(err, ReadException)
+    assert err.register_name is None
+    assert err.register_address is None
+
+
+async def test_get_attaches_register_metadata_to_decode_error(huawei_solar: AsyncHuaweiSolarClient) -> None:
+    """Single-register DecodeError includes register_name and register_address."""
+    with (
+        patch.object(huawei_solar, "read_struct_format", return_value=(99,)),
+        pytest.raises(DecodeError) as err,
+    ):
+        await huawei_solar.get(rn.STORAGE_UNIT_1_WORKING_MODE_B)
+
+    assert err.value.register_name == rn.STORAGE_UNIT_1_WORKING_MODE_B
+    assert err.value.register_address == 37006
+
+
+async def test_get_multiple_attaches_failing_register_metadata_to_decode_error(
+    huawei_solar: AsyncHuaweiSolarClient,
+) -> None:
+    """Batch DecodeError identifies the exact failing register and address."""
+    with (
+        patch.object(huawei_solar, "read_struct_format", return_value=(2, 99)),
+        pytest.raises(DecodeError) as err,
+    ):
+        await huawei_solar.get_multiple(
+            [rn.STORAGE_UNIT_1_RUNNING_STATUS, rn.STORAGE_UNIT_1_WORKING_MODE_B],
+        )
+
+    assert err.value.register_name == rn.STORAGE_UNIT_1_WORKING_MODE_B
+    assert err.value.register_address == 37006

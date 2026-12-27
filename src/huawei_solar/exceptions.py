@@ -1,6 +1,9 @@
 """Exceptions from the Huawei Solar library."""
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from huawei_solar.register_names import RegisterName
 
 
 class HuaweiSolarException(Exception):  # noqa: N818
@@ -38,6 +41,18 @@ class ReadException(HuaweiSolarException):
 
 class DecodeError(ReadException):
     """Decoding failed."""
+
+    def __init__(
+        self,
+        *args: Any,  # noqa: ANN401
+        register_name: "RegisterName | None" = None,
+        register_address: int | None = None,
+        **kwargs: Any,  # noqa: ANN401
+    ) -> None:
+        """Create DecodeError."""
+        super().__init__(*args, **kwargs)
+        self.register_name = register_name
+        self.register_address = register_address
 
 
 class FileNotReadyError(ReadException):

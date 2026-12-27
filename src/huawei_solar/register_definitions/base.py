@@ -81,13 +81,13 @@ class RegisterDefinition[T](ABC):
                 return Result(self.unit(value), None)
             except Exception as e:
                 msg = f"Failed to decode value of register {self.register}: {e}"
-                raise DecodeError(msg) from e
+                raise DecodeError(msg, register_address=self.register) from e
         if isinstance(self.unit, dict):
             try:
                 return Result(self.unit[value], None)
             except KeyError as e:
                 msg = f"Failed to decode value of register {self.register}: {e}"
-                raise DecodeError(msg) from e
+                raise DecodeError(msg, register_address=self.register) from e
         return Result(value, self.unit)
 
     def _validate(self, data: T) -> None:

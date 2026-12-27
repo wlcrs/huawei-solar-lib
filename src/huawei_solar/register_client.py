@@ -11,6 +11,7 @@ from huawei_solar import register_names as rn
 from huawei_solar.const import MAX_BATCHED_REGISTERS_COUNT
 from huawei_solar.exceptions import (
     ConnectionInterruptedException,
+    DecodeError,
     ReadException,
     WriteException,
 )
@@ -71,14 +72,22 @@ class RegisterAwareModbusClient(AsyncModbusClient):
 
     def _decode_response_tuple(
         self,
+        names: list[rn.RegisterName],
         registers: "list[RegisterDefinition[Any]]",
         response: tuple[Any, ...],
     ) -> "list[Result[Any]]":
         """Decode response tuple."""
         result = []
         tuple_idx = 0
-        for register in registers:
-            register_values = register.decode(response[tuple_idx : tuple_idx + register.format_size])
+        for name, register in zip(names, registers, strict=True):
+            try:
+                register_values = register.decode(response[tuple_idx : tuple_idx + register.format_size])
+            except DecodeError as err:
+                if err.register_name is None:
+                    err.register_name = name
+                if err.register_address is None:
+                    err.register_address = register.register
+                raise
             result.append(register_values)
             tuple_idx += register.format_size
 
@@ -112,7 +121,7 @@ class RegisterAwareModbusClient(AsyncModbusClient):
             msg = f"Failed to read registers {', '.join(names)}: {err}"
             raise ReadException(msg) from err
         else:
-            return self._decode_response_tuple(registers, response_tuple)
+            return self._decode_response_tuple(names, registers, response_tuple)
 
     async def get_multiple_as_dict(self, names: list[rn.RegisterName]) -> "dict[rn.RegisterName, Result[Any]]":
         """Read multiple registers and return them as a dictionary.
