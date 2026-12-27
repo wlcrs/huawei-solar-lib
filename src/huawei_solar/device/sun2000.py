@@ -324,6 +324,36 @@ class SUN2000Device(HuaweiSolarDeviceWithLogin):
         flag = _PARAMETER_LOCK_REGISTER_FLAGS.get(rn.RegisterName(register_name))
         return flag is not None and flag in self.parameters_held_by_energy_manager
 
+    def diagnostics_info(self) -> dict[str, Any]:
+        """Return PII-free SUN2000 metadata, capabilities, and feature masks."""
+        return {
+            **super().diagnostics_info(),
+            "firmware_version": getattr(self, "firmware_version", None),
+            "software_version": getattr(self, "software_version", None),
+            "pv_string_count": self.pv_string_count,
+            "has_optimizers": self.has_optimizers,
+            "battery_type": self.battery_type,
+            "battery_1_type": self.battery_1_type,
+            "battery_2_type": self.battery_2_type,
+            "power_meter_type": self.power_meter_type,
+            "supports_active_power_fail_safe": self.supports_active_power_fail_safe,
+            "supports_active_power_limitation_mode": self.supports_active_power_limitation_mode,
+            "supports_capacity_control": self.supports_capacity_control,
+            "supports_dongle_charge_power_limit": self.supports_dongle_charge_power_limit,
+            "supports_charge_from_grid_power": self.supports_charge_from_grid_power,
+            "supports_discharge_power_adjustment": self.supports_discharge_power_adjustment,
+            "supports_recharge": self.supports_recharge,
+            "supports_tou_discharge_to_grid_and_load": self.supports_tou_discharge_to_grid_and_load,
+            "supports_third_party_control": self.supports_third_party_control,
+            "supports_ess_low_power": self.supports_ess_low_power,
+            "supports_off_grid_mode": self.supports_off_grid_mode,
+            "supports_off_grid_switch": self.supports_off_grid_switch,
+            "supports_backup_voltage": self.supports_backup_voltage,
+            "supports_afci": self.supports_afci,
+            "supports_insulation_threshold": self.supports_insulation_threshold,
+            "parameters_held_by_energy_manager": int(self.parameters_held_by_energy_manager),
+        }
+
     def _update_matched_timezone(self) -> None:
         if self._time_zone is None:
             return

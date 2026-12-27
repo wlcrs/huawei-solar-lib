@@ -196,6 +196,24 @@ class EMMADevice(HuaweiSolarDevice):
         """Whether the EMMA supports off-grid backup time estimation."""
         return self._has_mask_bit(rn.EMMA_FEATURE_MASK_30122, rv.EmmaFeatureMask30122.OFF_GRID_BACKUP_TIME)
 
+    def diagnostics_info(self) -> dict[str, Any]:
+        """Return PII-free EMMA metadata, capabilities, and feature masks."""
+        return {
+            **super().diagnostics_info(),
+            "software_version": getattr(self, "software_version", None),
+            "battery_type": self.battery_type,
+            "has_battery": self.has_battery,
+            "supports_system_state": self.supports_system_state,
+            "supports_active_alarm_counts": self.supports_active_alarm_counts,
+            "supports_capacity_control": self.supports_capacity_control,
+            "supports_power_limited_grid_connection": self.supports_power_limited_grid_connection,
+            "supports_di_scheduling": self.supports_di_scheduling,
+            "supports_backup_settings": self.supports_backup_settings,
+            "supports_power_supply_configuration": self.supports_power_supply_configuration,
+            "supports_time_settings": self.supports_time_settings,
+            "supports_estimated_backup_time": self.supports_estimated_backup_time,
+        }
+
     def _update_utc_offset(self, local_time: object, system_time: object) -> None:
         """Update the derived UTC offset from raw EMMA local and system times."""
         if isinstance(local_time, datetime) and isinstance(system_time, datetime):

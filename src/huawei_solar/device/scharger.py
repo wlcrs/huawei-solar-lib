@@ -1,6 +1,7 @@
 """Huawei SCharger device support."""
 
 from functools import cached_property
+from typing import Any
 
 from huawei_solar import register_names as rn
 from huawei_solar import register_values as rv
@@ -42,3 +43,11 @@ class SChargerDevice(HuaweiSolarDevice):
         """False only when feature mask 4 is readable and does not offer random-delay charging (40200 / 40202)."""
         mask = self._mask(rn.CHARGER_FEATURE_MASK_4)
         return mask is None or bool(mask & rv.ChargerFeatureMask4.RANDOM_DELAY_AND_UNDERVOLTAGE)
+
+    def diagnostics_info(self) -> dict[str, Any]:
+        """Return PII-free SCharger metadata and capabilities."""
+        return {
+            **super().diagnostics_info(),
+            "software_version": getattr(self, "software_version", None),
+            "supports_random_delay": self.supports_random_delay,
+        }

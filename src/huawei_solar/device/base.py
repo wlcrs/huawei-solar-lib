@@ -176,6 +176,27 @@ class HuaweiSolarDevice(ABC):
         mask = self._mask(register_name)
         return mask is not None and bool(mask & flag)
 
+    def _format_feature_masks(self) -> dict[str, str | None]:
+        """Return cached feature masks formatted as hex strings, sorted by Modbus address."""
+        return {
+            str(name): f"0x{int(val):04x}" if val is not None else None
+            for name, val in sorted(
+                self._feature_masks.items(),
+                key=lambda item: (REGISTERS[item[0]].register if item[0] in REGISTERS else -1, str(item[0])),
+            )
+        }
+
+    def diagnostics_info(self) -> dict[str, Any]:
+        """Return PII-free device metadata and capability flags for diagnostics."""
+        info: dict[str, Any] = {
+            "_type": type(self).__name__,
+            "model_name": self.model_name,
+            "unit_id": self.client.unit_id,
+        }
+        if self._feature_masks:
+            info["feature_masks"] = self._format_feature_masks()
+        return info
+
     @property
     def _parent_controller(self) -> "HuaweiSolarDevice | None":
         """Return the managing plant controller (EMMA or SmartLogger) above this device, if any."""

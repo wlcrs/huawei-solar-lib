@@ -85,3 +85,10 @@ class SmartLoggerDevice(HuaweiSolarDevice):
             return Result(self._transform_datetime(result.value), result.unit)
 
         return result
+
+    def diagnostics_info(self) -> dict[str, Any]:
+        """Return PII-free SmartLogger metadata."""
+        return {
+            **super().diagnostics_info(),
+            "software_version": self.software_version,
+        }

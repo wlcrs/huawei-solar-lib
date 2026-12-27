@@ -1,6 +1,7 @@
 """Huawei SmartAcGun device support."""
 
 from contextlib import suppress
+from typing import Any
 
 from huawei_solar import register_names as rn
 from huawei_solar.exceptions import HuaweiSolarException, ReadException
@@ -26,3 +27,10 @@ class SmartAcGunDevice(HuaweiSolarDevice):
 
         with suppress(HuaweiSolarException, ReadException):
             self.software_version = (await self.client.get(rn.CHARGER_SOFTWARE_VERSION)).value
+
+    def diagnostics_info(self) -> dict[str, Any]:
+        """Return PII-free SmartAcGun metadata."""
+        return {
+            **super().diagnostics_info(),
+            "software_version": self.software_version,
+        }

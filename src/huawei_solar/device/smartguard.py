@@ -1,6 +1,7 @@
 """Huawei SmartGuard device support."""
 
 from contextlib import suppress
+from typing import Any
 
 from huawei_solar import register_names as rn
 from huawei_solar import register_values as rv
@@ -36,3 +37,12 @@ class SmartGuardDevice(HuaweiSolarDevice):
         with suppress(ReadException, TimeoutError):
             feature_mask = (await self.client.get(rn.SMARTGUARD_FEATURE_MASK)).value
             self.supports_grid_switchover = feature_mask is not None and bool(feature_mask & 1)
+
+    def diagnostics_info(self) -> dict[str, Any]:
+        """Return PII-free SmartGuard metadata and capabilities."""
+        return {
+            **super().diagnostics_info(),
+            "software_version": self.software_version,
+            "phase_type": self.phase_type,
+            "supports_grid_switchover": self.supports_grid_switchover,
+        }
