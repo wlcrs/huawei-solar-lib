@@ -163,9 +163,8 @@ def test_status_invalid_value_decodes_to_none() -> None:
 async def test_grid_switchover_writes_a_single_register(huawei_solar: AsyncHuaweiSolarClient) -> None:
     """The switchover goes out as one register write of 0 (off-grid) or 1 (on-grid) to 40021."""
     with patch.object(huawei_solar, "write_single_register", return_value=0) as write_single_register:
-        success = await huawei_solar.set(rn.SMARTGUARD_GRID_SWITCHOVER, rv.SmartGuardGridSwitchover.OFF_GRID)
+        await huawei_solar.set(rn.SMARTGUARD_GRID_SWITCHOVER, rv.SmartGuardGridSwitchover.OFF_GRID)
 
-    assert success is True
     write_single_register.assert_awaited_once_with(40021, 0)
 
 

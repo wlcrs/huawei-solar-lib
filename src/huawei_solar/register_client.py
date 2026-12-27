@@ -136,7 +136,7 @@ class RegisterAwareModbusClient(AsyncModbusClient):
         self,
         name: rn.RegisterName,
         value: Any,  # noqa: ANN401
-    ) -> bool:
+    ) -> None:
         """Set named register on device."""
         try:
             reg = REGISTERS[name]
@@ -148,7 +148,7 @@ class RegisterAwareModbusClient(AsyncModbusClient):
             msg = "Register is not writable"
             raise WriteException(msg)
 
-        return await self._write_registers(reg, reg.encode(value))
+        await self._write_registers(reg, reg.encode(value))
 
     def _validate_data_to_write(self, register: "RegisterDefinition[Any]", values: tuple[Any, ...]) -> None:
         """Validate if the data to write is valid."""
@@ -161,7 +161,7 @@ class RegisterAwareModbusClient(AsyncModbusClient):
         self,
         register: "RegisterDefinition[Any]",
         values: tuple[Any, ...],
-    ) -> bool:
+    ) -> None:
         """Async write register to device."""
         self._validate_data_to_write(register, values)
         try:
@@ -178,9 +178,7 @@ class RegisterAwareModbusClient(AsyncModbusClient):
                     self.unit_id,
                 )
 
-                response = await self.write_single_register(register.register, value_to_write)
-
-                success: bool = response == value_to_write
+                await self.write_single_register(register.register, value_to_write)
             else:
                 _LOGGER.debug(
                     "Writing to %d: values '%s' on server %d",
@@ -189,13 +187,11 @@ class RegisterAwareModbusClient(AsyncModbusClient):
                     self.unit_id,
                 )
 
-                registers_written = await self.write_struct_format(
+                await self.write_struct_format(
                     register.register,
                     values,
                     format_struct=f">{register.format}",
                 )
-
-                success = registers_written == register.length
 
         except PermissionDeniedError:
             raise
@@ -214,4 +210,3 @@ class RegisterAwareModbusClient(AsyncModbusClient):
         except TModbusError as err:
             msg = f"Failed to write value {values} to register {register}: {err}"
             raise WriteException(msg) from err
-        return success

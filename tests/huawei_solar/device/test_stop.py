@@ -68,7 +68,7 @@ async def test_stop_waits_for_the_running_batch_update() -> None:
     await asyncio.sleep(0.01)  # the first request is in flight
     assert device.update_lock.locked()
 
-    assert await asyncio.wait_for(device.stop(), timeout=1)
+    await asyncio.wait_for(device.stop(), timeout=1)
 
     result = await update
     assert set(result) == set(_TWO_BATCHES)
@@ -82,7 +82,7 @@ async def test_stop_without_running_update_disconnects_at_once() -> None:
     client = _FakeClient()
     device = _Device(client, "test")  # type: ignore[arg-type]
 
-    assert await asyncio.wait_for(device.stop(), timeout=1)
+    await asyncio.wait_for(device.stop(), timeout=1)
 
     assert client.events == ["disconnect"]
     assert not device.update_lock.locked()
@@ -95,7 +95,7 @@ async def test_stop_disconnects_anyway_after_the_wait_timeout() -> None:
 
     await device.update_lock.acquire()  # e.g. a read that hangs
     with patch.object(device_base, "STOP_WAIT_FOR_UPDATE_TIMEOUT", 0.05):
-        assert await asyncio.wait_for(device.stop(), timeout=1)
+        await asyncio.wait_for(device.stop(), timeout=1)
 
     assert client.events == ["disconnect"]
     assert device.update_lock.locked()  # stop() does not release a lock it does not hold
@@ -111,7 +111,7 @@ async def test_sub_device_stop_neither_waits_nor_disconnects() -> None:
 
     await primary.update_lock.acquire()  # the primary device is busy
     try:
-        assert await asyncio.wait_for(sub_device.stop(), timeout=1)
+        await asyncio.wait_for(sub_device.stop(), timeout=1)
     finally:
         primary.update_lock.release()
 
@@ -128,7 +128,7 @@ async def test_stop_of_sub_devices_then_primary_like_the_integration_unload() ->
     await asyncio.sleep(0.01)
 
     for device in (sub_device, primary):
-        assert await asyncio.wait_for(device.stop(), timeout=1)
+        await asyncio.wait_for(device.stop(), timeout=1)
 
     await update
     assert client.events[-1] == "disconnect"
@@ -151,7 +151,7 @@ async def test_login_device_stop_stops_the_heartbeat_and_waits() -> None:
         original_stop_heartbeat()
 
     with patch.object(device, "stop_heartbeat", stop_heartbeat):
-        assert await asyncio.wait_for(device.stop(), timeout=1)
+        await asyncio.wait_for(device.stop(), timeout=1)
 
     await update
     assert client.events == ["read-start", "stop-heartbeat", "read-end", "read-start", "read-end", "disconnect"]

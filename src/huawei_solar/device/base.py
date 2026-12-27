@@ -344,7 +344,7 @@ class HuaweiSolarDevice(ABC):
 
             return result
 
-    async def stop(self) -> bool:
+    async def stop(self) -> None:
         """Stop the device connection.
 
         Only the primary device closes the connection. It first waits for the update lock, so a batch read or write
@@ -355,7 +355,7 @@ class HuaweiSolarDevice(ABC):
         """
         if self.primary_device:
             # sub-devices share the primary device's connection: the primary device closes it
-            return True
+            return
 
         try:
             async with asyncio.timeout(STOP_WAIT_FOR_UPDATE_TIMEOUT):
@@ -366,7 +366,7 @@ class HuaweiSolarDevice(ABC):
                 STOP_WAIT_FOR_UPDATE_TIMEOUT,
             )
             await asyncio.shield(self.client.disconnect())
-            return True
+            return
         except asyncio.CancelledError:
             # still close the connection when the caller gives up waiting
             await asyncio.shield(self.client.disconnect())
@@ -377,8 +377,6 @@ class HuaweiSolarDevice(ABC):
             await asyncio.shield(self.client.disconnect())
         finally:
             self.update_lock.release()
-
-        return True
 
     async def get(self, name: rn.RegisterName) -> "Result[Any]":
         """Get the value of a certain register."""
@@ -439,22 +437,22 @@ class HuaweiSolarDevice(ABC):
         async with self.update_lock:
             return await self.client.get_file(file_type, customized_data)
 
-    async def set(self, name: rn.RegisterName, value: Any) -> bool:  # noqa: ANN401
+    async def set(self, name: rn.RegisterName, value: Any) -> None:  # noqa: ANN401
         """Set a register to a certain value."""
         # Public set acquires the device update lock so callers don't need
         # to manage locking. Internal library code that already holds
         # `update_lock` should call `_raw_set` to avoid re-acquiring the
         # lock and deadlocking.
         async with self.update_lock:
-            return await self._raw_set(name, value)
+            await self._raw_set(name, value)
 
-    async def _raw_set(self, name: rn.RegisterName, value: Any) -> bool:  # noqa: ANN401
+    async def _raw_set(self, name: rn.RegisterName, value: Any) -> None:  # noqa: ANN401
         """Low-level set that does not acquire `update_lock`.
 
         Use this from internal code when `update_lock` is already held.
         """
         assert self.update_lock.locked(), "update_lock must be held when calling _raw_set"
-        return await self.client.set(name, value)
+        await self.client.set(name, value)
 
     async def get_active_alarms(
         self,
@@ -703,11 +701,11 @@ class HuaweiSolarDeviceWithLogin(HuaweiSolarDevice, ABC):
         self.__heartbeat_enabled = True
         self.__heartbeat_task = asyncio.create_task(heartbeat())
 
-    async def stop(self) -> bool:
+    async def stop(self) -> None:
         """Stop the device."""
         self.stop_heartbeat()
 
-        return await super().stop()
+        await super().stop()
 
     async def _read_file_once(self, file_type: int, customized_data: bytes | None) -> bytes:
         """Read a file once, holding the update lock, and log in again when the device answers "permission denied"."""
@@ -795,7 +793,7 @@ class HuaweiSolarDeviceWithLogin(HuaweiSolarDevice, ABC):
         else:
             return True
 
-    async def set(self, name: rn.RegisterName, value: Any) -> bool:  # noqa: ANN401
+    async def set(self, name: rn.RegisterName, value: Any) -> None:  # noqa: ANN401
         """Set a register to a certain value."""
         # Acquire the device-level update lock before performing any transport
         # operations (login, heartbeat, write). This enforces a consistent lock
@@ -815,7 +813,7 @@ class HuaweiSolarDeviceWithLogin(HuaweiSolarDevice, ABC):
                     _LOGGER.warning("Failed to perform heartbeat before write")
 
             try:
-                return await self._raw_set(name, value)
+                await self._raw_set(name, value)
             except PermissionDeniedError:
                 if self.__username:
                     logged_in = await self.ensure_logged_in(force=True)
@@ -827,7 +825,8 @@ class HuaweiSolarDeviceWithLogin(HuaweiSolarDevice, ABC):
                     # Force a heartbeat first when connected with username/password credentials
                     await self.client.heartbeat()
 
-                    return await self._raw_set(name, value)
+                    await self._raw_set(name, value)
+                    return
 
                 # we have no login-credentials available, pass on permission error
                 raise
