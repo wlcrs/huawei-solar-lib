@@ -80,11 +80,12 @@ def test_emma_maximum_feed_grid_power_percent(raw: int, percent: float) -> None:
     ],
 )
 def test_phase_active_power_percentage(name: rn.RegisterName, address: int) -> None:
-    """Verify PHASE_x_ACTIVE_POWER_PERCENTAGE (45235-45237) decoding, and that they are read-only."""
+    """Verify PHASE_x_ACTIVE_POWER_PERCENTAGE (45235-45237) decoding and encoding."""
     register = REGISTERS[name]
     assert register.register == address
-    assert not register.writeable
+    assert register.writeable
     assert register.decode((20000,)) == Result(200.0, "%")
+    assert register.encode(200.0) == (20000,)
     assert register.decode((1667,)) == Result(16.67, "%")
     assert register.decode((0x7FFF,)) == Result(None, None)
 
