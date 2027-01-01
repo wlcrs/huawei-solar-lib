@@ -397,6 +397,9 @@ MPPT_PREDICTED_POWER = RegisterName("mppt_predicted_power")
 TIME_ZONE = RegisterName("time_zone")
 
 WLAN_WAKEUP = RegisterName("wlan_wakeup")
+PHASE_A_ACTIVE_POWER_PERCENTAGE = RegisterName("phase_a_active_power_percentage")
+PHASE_B_ACTIVE_POWER_PERCENTAGE = RegisterName("phase_b_active_power_percentage")
+PHASE_C_ACTIVE_POWER_PERCENTAGE = RegisterName("phase_c_active_power_percentage")
 
 STORAGE_UNIT_1_PRODUCT_MODEL = RegisterName("storage_unit_1_product_model")
 STORAGE_WORKING_MODE_A = RegisterName("storage_working_mode_a")
