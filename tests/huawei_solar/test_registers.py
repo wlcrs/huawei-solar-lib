@@ -71,6 +71,24 @@ def test_emma_maximum_feed_grid_power_percent(raw: int, percent: float) -> None:
     assert register.decode((0x7FFF,)) == Result(None, None)
 
 
+@pytest.mark.parametrize(
+    ("name", "address"),
+    [
+        (rn.PHASE_A_ACTIVE_POWER_PERCENTAGE, 45235),
+        (rn.PHASE_B_ACTIVE_POWER_PERCENTAGE, 45236),
+        (rn.PHASE_C_ACTIVE_POWER_PERCENTAGE, 45237),
+    ],
+)
+def test_phase_active_power_percentage(name: rn.RegisterName, address: int) -> None:
+    """Verify PHASE_x_ACTIVE_POWER_PERCENTAGE (45235-45237) decoding, and that they are read-only."""
+    register = REGISTERS[name]
+    assert register.register == address
+    assert not register.writeable
+    assert register.decode((20000,)) == Result(200.0, "%")
+    assert register.decode((1667,)) == Result(16.67, "%")
+    assert register.decode((0x7FFF,)) == Result(None, None)
+
+
 def test_feature_mask_30283_register() -> None:
     """Verify FEATURE_MASK_30283 (30283) decoding."""
     register = REGISTERS[rn.FEATURE_MASK_30283]
